@@ -133,7 +133,7 @@ Source: https://docs.n8n.io/connect/create-nodes/build-your-node/using-the-n8n-n
 - **Trigger:** a push of any tag matching `*.*.*`.
 - **Permissions:** `id-token: write`, `contents: read`.
 - **Steps:** Node `lts/*`, then `npm ci`, then `npm run release`.
-- **Auth, option A (recommended):** npm Trusted Publishing through OIDC, with no secret. Configure it at npmjs.com under package settings, Trusted Publishers, GitHub Actions. Set the owner to `hamchowderr`, the repo, and the workflow file name `publish.yml` (the filename, not the workflow's `name:`).
+- **Auth, option A (recommended):** npm Trusted Publishing through OIDC, with no secret. Configure it at npmjs.com under package settings, Trusted Publishers, GitHub Actions. Set the owner to `otaku-solutions`, the repo, and the workflow file name `publish.yml` (the filename, not the workflow's `name:`).
 - **Auth, option B:** an `NPM_TOKEN` secret holding a granular token, written to `.npmrc` by the workflow.
 - **Gaps to note:**
   - (a) Neither workflow runs tests. Add an `npm test` step before `npm run release` in publish.yml, and after build in ci.yml, once vitest is added.
@@ -244,7 +244,7 @@ The generated `CLAUDE.md` is just `@AGENTS.md`. **Keep that import as the first 
 # n8n-nodes-<service> — project rules
 
 ## What this is
-- n8n community node for <Service> (<one line>). Package `<npm name>`, repo hamchowderr/<repo>, MIT.
+- n8n community node for <Service> (<one line>). Package `<npm name>`, repo otaku-solutions/<repo>, MIT.
 - Target: **verified community node** (installable on n8n Cloud). Every choice must keep `n8n.strict: true` passing.
 - Style: declarative action node (`nodes/<Name>`); any trigger is a separate programmatic node in the same package.
 
@@ -361,7 +361,7 @@ paths: ["package.json", "CHANGELOG.md", ".github/workflows/**", "README.md"]
 - Flow: PRs merged to main → on main, clean tree: `npm run release` (release-it: lint, build, bump, auto-changelog, commit, tag `x.y.z`, push, GitHub release; does NOT publish) → tag push triggers `.github/workflows/publish.yml` → CI runs `npm run release` → `npm publish` with `NPM_CONFIG_PROVENANCE=true`.
 - `npm run release` commits and pushes to `main`. This is the only permitted direct push to main, and only when Chowderr explicitly says to release (see branching.md).
 - publish.yml must keep `permissions: { id-token: write, contents: read }` and run `npm test` before `npm run release`. ci.yml runs lint, build, and test.
-- npm auth: Trusted Publishing (owner `hamchowderr`, repo, workflow file `publish.yml`). Fallback is an `NPM_TOKEN` granular token secret. Confirm how the first publish of a new package is authorised before the first release.
+- npm auth: Trusted Publishing (owner `otaku-solutions`, repo, workflow file `publish.yml`). Fallback is an `NPM_TOKEN` granular token secret. Confirm how the first publish of a new package is authorised before the first release.
 - Scoped package (clio, `@chowderr/...`): must publish public. Confirm the `@chowderr` npm scope exists and is owned by the publishing account.
 - Release in batches, not one per fix. Never edit CHANGELOG.md by hand around a release; auto-changelog writes it.
 - Verification checklist before Creator Portal submission (https://creators.n8n.io/nodes): public repo whose URL matches npm `repository`; npm author matches; MIT; README has operations, credentials setup, compatibility (min n8n version), usage examples; English only; no runtime deps; lint and scan-community-package clean; one service per package.

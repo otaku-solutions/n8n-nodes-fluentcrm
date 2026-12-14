@@ -833,7 +833,7 @@ Two cross-cutting needs are programmatic. The `?rest_route=` credential mode aff
 
 - **No FluentCRM node in n8n core.** `npm view n8n-nodes-base@latest n8n.nodes` lists 436 node files. None is FluentCRM; the closest are `Mautic` and `Wordpress`. (Checked 2026-10-08.)
 - **No FluentCRM n8n community node on npm.** `npm search n8n-nodes-fluentcrm` and `npm search "n8n fluent crm"` return none. The only FluentCRM packages are MCP/CLI tools: `@thenavidm/fluent-wp-mcp-cli` 3.0.0 (AGPL), `@wplaunchify/ml-mcp-server` 2.7.19 and `@wplaunchify/ml-mcp` 1.3.2.
-- **GitHub:** `gh search repos "fluentcrm n8n"` and `"n8n-nodes-fluentcrm"` return only `hamchowderr/n8n-nodes-fluentcrm`, which is this repo. A code search for `fluent-crm/v2/subscribers` finds ad-hoc app integrations, the official docs repo `FluentCRM/fluent-crm-developers-docs`, and agent skill files. None is an n8n node.
+- **GitHub:** `gh search repos "fluentcrm n8n"` and `"n8n-nodes-fluentcrm"` return only `otaku-solutions/n8n-nodes-fluentcrm`, which is this repo. A code search for `fluent-crm/v2/subscribers` finds ad-hoc app integrations, the official docs repo `FluentCRM/fluent-crm-developers-docs`, and agent skill files. None is an n8n node.
 - **FluentCRM's own MCP** (FluentHub/`fluent-toolkit`, 25 tools) covers contacts, tags/lists, campaigns and reading automations. It does **not** cover companies, building automations, custom field definitions, forms, templates or settings. [VAULT `reference_fluentcrm_mcp_coverage.md`, verified there against 3.2.0] The REST API covers **all** of those gaps (companies §3, funnels `sequences`, custom-fields PUT, templates, forms, settings). That is the node's main advantage over the MCP.
 
 ---

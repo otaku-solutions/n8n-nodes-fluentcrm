@@ -1,17 +1,17 @@
 {
 	"node": "n8n-nodes-fluentcrm.fluentcrm",
-	"nodeVersion": "1.0",
+	"nodeVersion": "2.0",
 	"codexVersion": "1.0",
 	"categories": ["Marketing & Content", "Sales"],
 	"resources": {
 		"credentialDocumentation": [
 			{
-				"url": "https://github.com/hamchowderr/n8n-nodes-fluentcrm#credentials"
+				"url": "https://github.com/otaku-solutions/n8n-nodes-fluentcrm#credentials"
 			}
 		],
 		"primaryDocumentation": [
 			{
-				"url": "https://github.com/hamchowderr/n8n-nodes-fluentcrm#readme"
+				"url": "https://github.com/otaku-solutions/n8n-nodes-fluentcrm#readme"
 			}
 		]
 	}

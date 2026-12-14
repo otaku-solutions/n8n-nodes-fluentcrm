@@ -4,7 +4,7 @@
 
 ## What this is
 
-- n8n community node for FluentCRM, the WordPress CRM and email marketing plugin. It covers the whole REST API: 272 free-plugin operations and 128 Pro operations (0.5.0). Package `n8n-nodes-fluentcrm`, repo `hamchowderr/n8n-nodes-fluentcrm`, MIT.
+- n8n community node for FluentCRM, the WordPress CRM and email marketing plugin. It covers the whole REST API: 272 free-plugin operations and 128 Pro operations (0.5.0). Package `n8n-nodes-fluentcrm`, repo `otaku-solutions/n8n-nodes-fluentcrm`, MIT.
 - Target: verified community node, installable on n8n Cloud.
 - Shape: one action node (`nodes/Fluentcrm`, declarative with programmatic hooks where the research marks P), one trigger node (polling on Free, webhook on Pro), one credential (`credentials/FluentcrmApi.credentials.ts`).
 - PRD: `2. Areas/Product Manager/PRDs/FluentCRM n8n Node.md` in the Obsidian vault.

@@ -7,7 +7,7 @@ import {
 	type IPollFunctions,
 } from 'n8n-workflow';
 import { fluentApiRequest, getPath } from '../Fluentcrm/shared/transport';
-import { FROM_V2, V1_ONLY, nodeVersion } from '../Fluentcrm/shared/versioning';
+import { movedIntoCollection, nodeVersion } from '../Fluentcrm/shared/versioning';
 
 /**
  * Polling trigger. Template for other Fluent plugins: each "new" event is a
@@ -147,31 +147,20 @@ export class FluentcrmTrigger implements INodeType {
 				default: 'newContact',
 				required: true,
 			},
-			{
-				displayName: 'Include New Contacts',
-				name: 'includeNew',
-				type: 'boolean',
-				default: false,
-				description: INCLUDE_NEW_DESCRIPTION,
-				displayOptions: { show: { event: ['updatedContact'], ...V1_ONLY } },
-			},
-			{
-				displayName: 'Options',
-				name: 'options',
-				type: 'collection',
-				placeholder: 'Add Option',
-				default: {},
-				displayOptions: { show: { event: ['updatedContact'], ...FROM_V2 } },
-				options: [
+			...movedIntoCollection({
+				collection: 'options',
+				show: { event: ['updatedContact'] },
+				moved: [
 					{
 						displayName: 'Include New Contacts',
 						name: 'includeNew',
 						type: 'boolean',
 						default: false,
 						description: INCLUDE_NEW_DESCRIPTION,
+						displayOptions: { show: { event: ['updatedContact'] } },
 					},
 				],
-			},
+			}),
 		],
 	};
 

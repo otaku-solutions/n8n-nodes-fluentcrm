@@ -15,7 +15,7 @@ export class FluentcrmApi implements ICredentialType {
 
 	icon: Icon = { light: 'file:../icons/fluentcrm.svg', dark: 'file:../icons/fluentcrm.dark.svg' };
 
-	documentationUrl = 'https://github.com/hamchowderr/n8n-nodes-fluentcrm#credentials';
+	documentationUrl = 'https://github.com/otaku-solutions/n8n-nodes-fluentcrm#credentials';
 
 	properties: INodeProperties[] = [
 		{

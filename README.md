@@ -6,7 +6,7 @@
 
 **n8n-nodes-fluentcrm is an [n8n](https://n8n.io/) community node for [FluentCRM](https://fluentcrm.com/)**, the self-hosted CRM and email marketing plugin for WordPress. Add contacts from any form, tag them from any app, keep companies in sync, start email sequences, and react when contacts are added or changed — all from n8n, against the REST API on your own WordPress site.
 
-[![CI](https://github.com/hamchowderr/n8n-nodes-fluentcrm/actions/workflows/ci.yml/badge.svg)](https://github.com/hamchowderr/n8n-nodes-fluentcrm/actions/workflows/ci.yml)
+[![CI](https://github.com/otaku-solutions/n8n-nodes-fluentcrm/actions/workflows/ci.yml/badge.svg)](https://github.com/otaku-solutions/n8n-nodes-fluentcrm/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](#-license)
 [![Status: beta](https://img.shields.io/badge/status-beta-orange)](CHANGELOG.md)
 [![n8n: 2.46.1+](https://img.shields.io/badge/n8n-2.46.1%2B-EA4B71?logo=n8n&logoColor=white)](#-compatibility)

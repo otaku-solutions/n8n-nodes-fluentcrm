@@ -1,12 +1,12 @@
 {
   "name": "n8n-nodes-fluentcrm",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "n8n community node for FluentCRM (WordPress CRM and email marketing)",
   "license": "MIT",
   "publishConfig": {
     "access": "public"
   },
-  "homepage": "https://github.com/hamchowderr/n8n-nodes-fluentcrm",
+  "homepage": "https://github.com/otaku-solutions/n8n-nodes-fluentcrm",
   "keywords": [
     "n8n-community-node-package",
     "n8n",
@@ -20,7 +20,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hamchowderr/n8n-nodes-fluentcrm.git"
+    "url": "git+https://github.com/otaku-solutions/n8n-nodes-fluentcrm.git"
   },
   "scripts": {
     "build": "n8n-node build",
