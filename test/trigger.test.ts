@@ -1,4 +1,4 @@
-import type { IDataObject, INode, IPollFunctions } from 'n8n-workflow';
+import type { IDataObject, ILoadOptionsFunctions, INode, IPollFunctions } from 'n8n-workflow';
 import { describe, expect, it, vi } from 'vitest';
 import { FluentcrmTrigger } from '../nodes/FluentcrmTrigger/FluentcrmTrigger.node';
 
@@ -190,6 +190,146 @@ describe('FluentCRM Trigger', () => {
 			expect((options?.options as Array<{ name: string }>).map((o) => o.name)).toEqual([
 				'includeNew',
 			]);
+		});
+	});
+
+	describe('automation and email events', () => {
+		function rawPoller(
+			mode: 'manual' | 'trigger',
+			staticData: IDataObject,
+			bodies: IDataObject[],
+			parameters: IDataObject,
+		) {
+			const request = vi.fn();
+			for (const body of bodies) request.mockResolvedValueOnce({ statusCode: 200, body });
+			const partial: Partial<IPollFunctions> = {
+				getNode: () => ({ ...node, typeVersion: 2 }),
+				getMode: () => mode,
+				getNodeParameter: ((name: string, fallback?: unknown) =>
+					name in parameters
+						? parameters[name]
+						: fallback) as unknown as IPollFunctions['getNodeParameter'],
+				getWorkflowStaticData: () => staticData,
+				helpers: {
+					httpRequestWithAuthentication: request,
+					returnJsonArray: (data: IDataObject[]) => data.map((json) => ({ json })),
+				} as unknown as IPollFunctions['helpers'],
+			};
+			return { ctx: partial as IPollFunctions, request };
+		}
+		const activities = (data: IDataObject[]) => ({ activities: { data } });
+		const emails = (data: IDataObject[]) => ({ emails: { data } });
+		const urlOf = (request: ReturnType<typeof vi.fn>, call = 0) =>
+			(request.mock.calls[call][1] as IDataObject).url as string;
+		const qsOf = (request: ReturnType<typeof vi.fn>, call = 0) =>
+			(request.mock.calls[call][1] as IDataObject).qs as IDataObject;
+
+		it('polls automation runs from /funnels/all-activities and keeps only chosen automations', async () => {
+			const state: IDataObject = { automationEnteredLastId: 10 };
+			const { ctx, request } = rawPoller(
+				'trigger',
+				state,
+				[
+					activities([
+						{ id: 13, funnel_id: '4' },
+						{ id: 12, funnel_id: '7' },
+						{ id: 11, funnel_id: '4' },
+						{ id: 10, funnel_id: '4' },
+					]),
+				],
+				{ event: 'automationEntered', filters: { automationIds: [4] } },
+			);
+			const out = await trigger.poll.call(ctx);
+			expect(urlOf(request)).toContain('/funnels/all-activities');
+			expect(out?.[0].map((item) => item.json.id)).toEqual([11, 13]);
+			// The cursor moves past the skipped run too, so it is never emitted later.
+			expect(state.automationEnteredLastId).toBe(13);
+		});
+
+		it('moves the cursor but emits nothing when only other automations ran', async () => {
+			const state: IDataObject = { automationEnteredLastId: 10 };
+			const { ctx } = rawPoller('trigger', state, [activities([{ id: 11, funnel_id: '7' }])], {
+				event: 'automationEntered',
+				filters: { automationIds: [4] },
+			});
+			expect(await trigger.poll.call(ctx)).toBeNull();
+			expect(state.automationEnteredLastId).toBe(11);
+		});
+
+		it('shows the newest matching run in a manual test', async () => {
+			const state: IDataObject = {};
+			const { ctx, request } = rawPoller(
+				'manual',
+				state,
+				[
+					activities([
+						{ id: 9, funnel_id: '7' },
+						{ id: 8, funnel_id: '4' },
+					]),
+				],
+				{ event: 'automationEntered', filters: { automationIds: [4] } },
+			);
+			const out = await trigger.poll.call(ctx);
+			expect(out?.[0].map((item) => item.json.id)).toEqual([8]);
+			expect(qsOf(request).per_page).toBe(50);
+			expect(state).toEqual({});
+		});
+
+		it('polls emails from /reports/emails and sends the chosen types to FluentCRM', async () => {
+			const state: IDataObject = { newEmailLastId: 5 };
+			const { ctx, request } = rawPoller(
+				'trigger',
+				state,
+				[emails([{ id: 7 }, { id: 6 }, { id: 5 }])],
+				{ event: 'newEmail', filters: { emailTypes: ['campaign', 'sequence'] } },
+			);
+			const out = await trigger.poll.call(ctx);
+			expect(urlOf(request)).toContain('/reports/emails');
+			expect(qsOf(request).types).toEqual(['campaign', 'sequence']);
+			expect(qsOf(request).status).toBeUndefined();
+			expect(out?.[0].map((item) => item.json.id)).toEqual([6, 7]);
+			expect(state.newEmailLastId).toBe(7);
+		});
+
+		it('only records the starting point on the first email poll', async () => {
+			const state: IDataObject = {};
+			const { ctx, request } = rawPoller('trigger', state, [emails([{ id: 40 }])], {
+				event: 'newEmail',
+			});
+			expect(await trigger.poll.call(ctx)).toBeNull();
+			expect(qsOf(request).per_page).toBe(1);
+			expect(qsOf(request).types).toBeUndefined();
+			expect(state.newEmailLastId).toBe(40);
+		});
+
+		it('offers the automation list for the filter', async () => {
+			const request = vi.fn().mockResolvedValueOnce({
+				statusCode: 200,
+				body: {
+					funnels: {
+						data: [
+							{ id: 2, title: 'Welcome' },
+							{ id: 1, title: 'Abandoned' },
+						],
+						last_page: 1,
+					},
+				},
+			});
+			const ctx = {
+				getNode: () => ({ ...node, typeVersion: 2 }),
+				getNodeParameter: () => undefined,
+				helpers: { httpRequestWithAuthentication: request },
+			} as unknown as ILoadOptionsFunctions;
+			const options = await trigger.methods.loadOptions.getAutomations.call(ctx);
+			expect(options).toEqual([
+				{ name: 'Abandoned', value: 1 },
+				{ name: 'Welcome', value: 2 },
+			]);
+		});
+
+		it('keeps every optional setting in a collection', () => {
+			const filters = trigger.description.properties.filter((p) => p.name === 'filters');
+			expect(filters.map((f) => f.type)).toEqual(['collection', 'collection']);
 		});
 	});
 });

@@ -34,7 +34,7 @@ Drop the **FluentCRM** node into a workflow and pick a resource and an operation
 - **Custom fields**: add, change, remove and regroup contact and company custom fields.
 - **Email sequences and sequence emails** (FluentCRM Pro): build sequences, add or remove contacts, edit each email.
 - **FluentCRM Pro**: dynamic segments, recurring campaigns, smart links, contact export, campaign resends, and SMS and WhatsApp campaigns, messages and conversations.
-- **FluentCRM Trigger**: start a workflow when a contact is added or updated.
+- **FluentCRM Trigger**: start a workflow when a contact is added or updated, starts an automation, or is sent an email.
 
 The node also works as a **tool for n8n AI agents**, so an agent can look up or update contacts on its own.
 
@@ -159,10 +159,12 @@ On a self-hosted n8n: **Settings > Community Nodes > Install**, then enter `n8n-
 
 **FluentCRM Trigger** (polling)
 
-| Event           | Notes                                                                                  |
-| --------------- | -------------------------------------------------------------------------------------- |
-| New Contact     | Starts once for each contact added since the last check.                               |
-| Updated Contact | Leaves out contacts that were just added, unless you turn on **Include New Contacts**. |
+| Event                      | Notes                                                                                                                                                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| New Contact                | Starts once for each contact added since the last check.                                                                                                                                                      |
+| Updated Contact            | Leaves out contacts that were just added, unless you turn on **Include New Contacts**.                                                                                                                        |
+| Contact Entered Automation | Starts once for each contact that starts an automation. **Filters > Automations** limits it to the ones you pick.                                                                                             |
+| New Email                  | Starts once for each email FluentCRM queues to a contact (campaign, automation, sequence and others). The item shows the email's status at the time of the check. **Filters > Email Types** limits the kinds. |
 
 The first check after you activate the workflow only records where to start, so older records don't start it.
 
