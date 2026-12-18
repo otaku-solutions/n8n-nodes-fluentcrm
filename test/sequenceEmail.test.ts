@@ -7,6 +7,7 @@ import {
 	duplicateEmailBody,
 	limitEmails,
 	updateEmailBody,
+	withSequence,
 	withSequenceEmails,
 } from '../nodes/Fluentcrm/resources/sequenceEmail';
 
@@ -50,6 +51,7 @@ function context(
 
 const rl = (mode: string, value: string) => ({ __rl: true, mode, value });
 const urlOf = (call: unknown[]) => String((call[1] as IDataObject).url);
+const qsOf = (call: unknown[]) => (call[1] as IDataObject).qs;
 
 describe('applyEmailFields', () => {
 	it('sets subject as title and puts the delay in settings.timings', () => {
@@ -93,6 +95,7 @@ describe('createEmailBody', () => {
 		);
 		const out = await createEmailBody.call(ctx, { url: '/sequences/3/email' });
 		expect(urlOf(request.mock.calls[0])).toBe('/sequences/3/email/0');
+		expect(qsOf(request.mock.calls[0])).toEqual({ with: ['sequence'] });
 		expect(out.body).toEqual({
 			email: {
 				design_template: 'simple',
@@ -117,6 +120,7 @@ describe('updateEmailBody', () => {
 		);
 		const out = await updateEmailBody.call(ctx, { url: '/sequences/3/email/9' });
 		expect(urlOf(request.mock.calls[0])).toBe('/sequences/3/email/9');
+		expect(qsOf(request.mock.calls[0])).toEqual({ with: ['sequence'] });
 		expect(out.body).toEqual({
 			email: {
 				id: 9,
@@ -134,6 +138,12 @@ describe('Duplicate, Get Many and the email list', () => {
 		const { ctx } = context({ sequenceEmailId: rl('id', '9') });
 		const out = await duplicateEmailBody.call(ctx, { url: '/sequences/3/email/duplicate' });
 		expect(out.body).toEqual({ email_id: 9 });
+	});
+
+	it('sends with[] on Get, which FluentCRM needs (500 without it)', async () => {
+		const { ctx } = context({});
+		const out = await withSequence.call(ctx, { url: '/sequences/3/email/9', qs: { a: 1 } });
+		expect(out.qs).toEqual({ a: 1, with: ['sequence'] });
 	});
 
 	it('asks for the sequence emails', async () => {
