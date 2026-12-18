@@ -10,6 +10,10 @@ import {
 } from 'n8n-workflow';
 import { fluentApiRequest, fluentApiRequestAllItems, getPath } from '../Fluentcrm/shared/transport';
 import { movedIntoCollection, nodeVersion } from '../Fluentcrm/shared/versioning';
+import { webhook, webhookMethods } from './webhook';
+
+const isWebhookMode = '$parameter["mode"] === "webhook"';
+const pollingOnly = { mode: ['polling'] };
 
 /**
  * Polling trigger. Template for other Fluent plugins: each "new" event is a
@@ -154,9 +158,9 @@ export class FluentcrmTrigger implements INodeType {
 		group: ['trigger'],
 		version: [1, 2],
 		defaultVersion: 2,
-		subtitle: '={{$parameter["event"]}}',
+		subtitle: `={{${isWebhookMode} ? "Webhook" : $parameter["event"]}}`,
 		description:
-			'Starts the workflow when a contact is added or changed, enters an automation, or is sent an email in FluentCRM',
+			'Starts the workflow when a contact is added or changed, enters an automation, or is sent an email in FluentCRM, or when an automation posts a contact (Pro)',
 		defaults: {
 			name: 'FluentCRM Trigger',
 		},
@@ -164,7 +168,39 @@ export class FluentcrmTrigger implements INodeType {
 		inputs: [],
 		outputs: [NodeConnectionTypes.Main],
 		credentials: [{ name: 'fluentcrmApi', required: true }],
+		webhooks: [
+			{
+				name: 'default',
+				httpMethod: `={{${isWebhookMode} ? "POST" : ""}}`,
+				responseMode: 'onReceived',
+				path: 'webhook',
+				ndvHideUrl: `={{!(${isWebhookMode})}}`,
+				ndvHideMethod: true,
+			},
+		],
 		properties: [
+			{
+				displayName: 'Mode',
+				name: 'mode',
+				type: 'options',
+				noDataExpression: true,
+				options: [
+					{
+						name: 'Polling',
+						value: 'polling',
+						description: "Checks FluentCRM for changes at the 'Poll Times'. Works on every site.",
+					},
+					{
+						name: 'Webhook (FluentCRM Pro)',
+						value: 'webhook',
+						description:
+							"An automation's 'Send Data to External Server' step posts the contact to this node's URL the moment it runs. Needs FluentCRM Pro; setup steps are in the README.",
+					},
+				],
+				default: 'polling',
+				description:
+					"How the trigger learns about changes. 'Poll Times' applies to polling mode only.",
+			},
 			{
 				displayName: 'Trigger On',
 				name: 'event',
@@ -195,10 +231,11 @@ export class FluentcrmTrigger implements INodeType {
 				],
 				default: 'newContact',
 				required: true,
+				displayOptions: { show: pollingOnly },
 			},
 			...movedIntoCollection({
 				collection: 'options',
-				show: { event: ['updatedContact'] },
+				show: { ...pollingOnly, event: ['updatedContact'] },
 				moved: [
 					{
 						displayName: 'Include New Contacts',
@@ -206,7 +243,7 @@ export class FluentcrmTrigger implements INodeType {
 						type: 'boolean',
 						default: false,
 						description: INCLUDE_NEW_DESCRIPTION,
-						displayOptions: { show: { event: ['updatedContact'] } },
+						displayOptions: { show: { ...pollingOnly, event: ['updatedContact'] } },
 					},
 				],
 			}),
@@ -216,7 +253,7 @@ export class FluentcrmTrigger implements INodeType {
 				type: 'collection',
 				placeholder: 'Add Filter',
 				default: {},
-				displayOptions: { show: { event: ['automationEntered'] } },
+				displayOptions: { show: { ...pollingOnly, event: ['automationEntered'] } },
 				options: [
 					{
 						displayName: 'Automation Names or IDs',
@@ -235,7 +272,7 @@ export class FluentcrmTrigger implements INodeType {
 				type: 'collection',
 				placeholder: 'Add Filter',
 				default: {},
-				displayOptions: { show: { event: ['newEmail'] } },
+				displayOptions: { show: { ...pollingOnly, event: ['newEmail'] } },
 				options: [
 					{
 						displayName: 'Email Types',
@@ -250,6 +287,10 @@ export class FluentcrmTrigger implements INodeType {
 		],
 	};
 
+	webhookMethods = webhookMethods;
+
+	webhook = webhook;
+
 	methods = {
 		loadOptions: {
 			async getAutomations(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
@@ -262,6 +303,7 @@ export class FluentcrmTrigger implements INodeType {
 	};
 
 	async poll(this: IPollFunctions): Promise<INodeExecutionData[][] | null> {
+		if (this.getNodeParameter('mode', 'polling') === 'webhook') return null;
 		const eventName = this.getNodeParameter('event') as string;
 		if (eventName === 'updatedContact') return await pollUpdated.call(this);
 		const event = EVENTS[eventName];

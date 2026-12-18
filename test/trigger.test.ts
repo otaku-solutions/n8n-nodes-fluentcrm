@@ -1,4 +1,11 @@
-import type { IDataObject, ILoadOptionsFunctions, INode, IPollFunctions } from 'n8n-workflow';
+import type {
+	IDataObject,
+	IHookFunctions,
+	ILoadOptionsFunctions,
+	INode,
+	IPollFunctions,
+	IWebhookFunctions,
+} from 'n8n-workflow';
 import { describe, expect, it, vi } from 'vitest';
 import { FluentcrmTrigger } from '../nodes/FluentcrmTrigger/FluentcrmTrigger.node';
 
@@ -331,5 +338,75 @@ describe('FluentCRM Trigger', () => {
 			const filters = trigger.description.properties.filter((p) => p.name === 'filters');
 			expect(filters.map((f) => f.type)).toEqual(['collection', 'collection']);
 		});
+	});
+});
+
+describe('webhook mode (FluentCRM Pro)', () => {
+	function receiver(secret: string, headers: IDataObject, body: IDataObject = { id: 7 }) {
+		const json = vi.fn();
+		const status = vi.fn(() => ({ json }));
+		const partial: Partial<IWebhookFunctions> = {
+			getCredentials: (async () => ({
+				webhookSecret: secret,
+			})) as unknown as IWebhookFunctions['getCredentials'],
+			getHeaderData: () => headers as ReturnType<IWebhookFunctions['getHeaderData']>,
+			getBodyData: () => body,
+			getResponseObject: () =>
+				({ status }) as unknown as ReturnType<IWebhookFunctions['getResponseObject']>,
+			helpers: {
+				returnJsonArray: (data: IDataObject[]) => data.map((entry) => ({ json: entry })),
+			} as unknown as IWebhookFunctions['helpers'],
+		};
+		return { ctx: partial as IWebhookFunctions, status, json };
+	}
+
+	it('has a Mode option that defaults to polling and a hidden-method webhook', () => {
+		const mode = trigger.description.properties.find((p) => p.name === 'mode');
+		expect(mode?.default).toBe('polling');
+		expect(trigger.description.webhooks?.[0].httpMethod).toContain('"POST"');
+		const event = trigger.description.properties.find((p) => p.name === 'event');
+		expect(event?.displayOptions?.show?.mode).toEqual(['polling']);
+	});
+
+	it('does not poll in webhook mode', async () => {
+		const { ctx, request } = poller('trigger', {}, [], { mode: 'webhook', event: 'newContact' });
+		expect(await trigger.poll.call(ctx)).toBeNull();
+		expect(request).not.toHaveBeenCalled();
+	});
+
+	it('emits the posted contact when the secret matches', async () => {
+		const { ctx, status, json } = receiver('test-key-000', {
+			'x-n8n-webhook-secret': 'test-key-000',
+		});
+		const out = await trigger.webhook.call(ctx);
+		expect(out.workflowData?.[0]).toEqual([{ json: { id: 7 } }]);
+		// FluentCRM logs the reply in the step's notes: answer with a readable message.
+		expect(status).toHaveBeenCalledWith(200);
+		expect(json).toHaveBeenCalledWith({ message: 'Workflow was started' });
+		expect(out.noWebhookResponse).toBe(true);
+	});
+
+	it('answers 401 and emits nothing when the secret is missing or wrong', async () => {
+		for (const headers of [{}, { 'x-n8n-webhook-secret': 'test-key-001' }]) {
+			const { ctx, status, json } = receiver('test-key-000', headers);
+			const out = await trigger.webhook.call(ctx);
+			expect(out).toEqual({ noWebhookResponse: true });
+			expect(status).toHaveBeenCalledWith(401);
+			expect(json).toHaveBeenCalled();
+		}
+	});
+
+	it('accepts posts when no secret is set in the credential', async () => {
+		const { ctx } = receiver('', {});
+		const out = await trigger.webhook.call(ctx);
+		expect(out.workflowData?.[0]).toHaveLength(1);
+	});
+
+	it('registers nothing: the lifecycle methods return true', async () => {
+		const hooks = trigger.webhookMethods.default;
+		const ctx = {} as IHookFunctions;
+		expect(await hooks.checkExists.call(ctx)).toBe(true);
+		expect(await hooks.create.call(ctx)).toBe(true);
+		expect(await hooks.delete.call(ctx)).toBe(true);
 	});
 });
