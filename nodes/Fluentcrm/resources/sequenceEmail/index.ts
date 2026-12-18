@@ -83,7 +83,7 @@ export function applyEmailFields(email: IDataObject, fields: IDataObject): IData
 
 async function currentEmail(this: IExecuteSingleFunctions, template: string): Promise<IDataObject> {
 	const { url } = await resolvePath.call(this, template);
-	const response = await fluentApiRequest.call(this, 'GET', url, {}, undefined, {
+	const response = await fluentApiRequest.call(this, 'GET', url, { with: ['sequence'] }, undefined, {
 		pro: true,
 		itemIndex: itemIndexOf(this),
 	});
@@ -130,6 +130,20 @@ export const duplicateEmailBody: PreSendAction = async function (
 ): Promise<IHttpRequestOptions> {
 	const id = await resolveIdParameter.call(this, 'sequenceEmailId');
 	return { ...requestOptions, body: { email_id: Number(id) } };
+};
+
+/**
+ * preSend for Get: FluentCRM reads `with` with no default and passes it to
+ * in_array(), so a request without it fails with a 500 (Pro 3.3.5).
+ */
+export const withSequence: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	return {
+		...requestOptions,
+		qs: { ...((requestOptions.qs as IDataObject) ?? {}), with: ['sequence'] },
+	};
 };
 
 /** preSend for Get Many: asks the sequence for its emails (`with[]=sequence_emails`). */
@@ -202,6 +216,7 @@ export const sequenceEmailOperations: INodeProperties = {
 				path: ITEM,
 				pro: true,
 				rootProperty: 'email',
+				preSend: [withSequence],
 				simplifyFields: SEQUENCE_EMAIL_SIMPLE_FIELDS,
 			}),
 		},
