@@ -88,8 +88,17 @@ export class FluentcrmApi implements ICredentialType {
 				'Change only if the site defines FLUENTCRM_REST_NAMESPACE. Most sites keep the default.',
 		},
 		{
+			displayName: 'Webhook Secret',
+			name: 'webhookSecret',
+			type: 'string',
+			typeOptions: { password: true },
+			default: '',
+			description:
+				"Only for the FluentCRM Trigger in webhook mode (FluentCRM Pro). When set, the trigger accepts a post only if it carries this value in an X-N8n-Webhook-Secret header. Add the same header in the automation's 'Send Data to External Server' step.",
+		},
+		{
 			displayName:
-				"If the test returns 401 with the right password, the server may be dropping the Authorization header. Add this line to the site's .htaccess: SetEnvIf Authorization \"(.*)\" HTTP_AUTHORIZATION=$1",
+				'If the test returns 401 with the right password, the server may be dropping the Authorization header. Add this line to the site\'s .htaccess: SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1',
 			name: 'authorizationHeaderNotice',
 			type: 'notice',
 			default: '',

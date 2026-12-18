@@ -34,7 +34,7 @@ Drop the **FluentCRM** node into a workflow and pick a resource and an operation
 - **Custom fields**: add, change, remove and regroup contact and company custom fields.
 - **Email sequences and sequence emails** (FluentCRM Pro): build sequences, add or remove contacts, edit each email.
 - **FluentCRM Pro**: dynamic segments, recurring campaigns, smart links, contact export, campaign resends, and SMS and WhatsApp campaigns, messages and conversations.
-- **FluentCRM Trigger**: start a workflow when a contact is added or updated, starts an automation, or is sent an email.
+- **FluentCRM Trigger**: start a workflow when a contact is added or updated, starts an automation, or is sent an email, or the moment a FluentCRM Pro automation posts a contact.
 
 The node also works as a **tool for n8n AI agents**, so an agent can look up or update contacts on its own.
 
@@ -168,6 +168,18 @@ On a self-hosted n8n: **Settings > Community Nodes > Install**, then enter `n8n-
 
 The first check after you activate the workflow only records where to start, so older records don't start it.
 
+**FluentCRM Trigger** (webhook, FluentCRM Pro)
+
+Set **Mode** to **Webhook (FluentCRM Pro)** to start the workflow the moment an automation reaches a step, with no polling. FluentCRM has no API to subscribe to events, so you add the step yourself:
+
+1. In n8n, copy the trigger's **Production URL** and activate the workflow. The WordPress site must be able to reach that URL.
+2. In FluentCRM, open an automation (any trigger: tag added, list added, form submitted and so on) and add the **Send Data to External Server** action.
+3. Set **Data Send Method** to **POST**, paste the URL into **Remote URL**, and pick **Send as JSON** (form data works too).
+4. Pick **Full Contact Data (Raw)** to get the whole contact, or **Custom Data** to send only the keys you map.
+5. Recommended: set a **Webhook Secret** in the FluentCRM credential, choose **With Headers** in the step and add a header `X-N8n-Webhook-Secret` with the same value. The trigger then answers 401 to any post without it.
+
+Each post starts the workflow once, with the posted data as the item.
+
 - **Pro operations.** Operations marked FluentCRM Pro need the Pro add-on on your site. Without it, the node tells you so instead of failing with a 404.
 - **Companies module.** Companies are an optional FluentCRM module. If it is off, FluentCRM refuses company requests and the node tells you where to turn it on; the node never turns it on itself.
 
@@ -191,6 +203,7 @@ You need a WordPress user that can manage FluentCRM (on the free plugin this mus
 - **URL Style**: choose **Plain Permalinks** if the site uses plain permalinks (`?p=123`). Requests then go to `/?rest_route=/fluent-crm/v2/...`.
 - **Send PUT, PATCH and DELETE as POST**: turn on if the host or a firewall blocks those methods. Requests are sent as POST with an `X-HTTP-Method-Override` header.
 - **REST Namespace**: change only if the site sets `FLUENTCRM_REST_NAMESPACE`.
+- **Webhook Secret**: only for the trigger's webhook mode. See the webhook steps under Operations.
 
 If the test fails with a 401 on Apache, the server may be dropping the `Authorization` header. Add this to `.htaccess`:
 
@@ -240,7 +253,7 @@ The node is at version 2 since 0.6.0 (the trigger since 0.6.1): optional fields 
 
 ## 🗺️ Roadmap
 
-- 🪝 **Webhook trigger** for FluentCRM Pro, alongside the polling trigger.
+- 🪝 **Self-setup webhook trigger**: let the node add its own automation step on activation (FluentCRM Pro).
 - 🔎 **Dynamic segments, smart links, labels** and the rest of the FluentCRM REST API.
 - ☁️ **n8n verification**, so the node can be installed on n8n Cloud.
 
