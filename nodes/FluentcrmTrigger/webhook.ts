@@ -48,5 +48,8 @@ export async function webhook(this: IWebhookFunctions): Promise<IWebhookResponse
 
 	// The step posts the contact as JSON or form data; n8n parses both into the body.
 	const body = (this.getBodyData() ?? {}) as IDataObject;
-	return { workflowData: [this.helpers.returnJsonArray([body])] };
+	// Answer ourselves: FluentCRM saves the reply in the automation's step log, and n8n's
+	// default reply for this response mode is the bare text 'firstEntryJson'.
+	this.getResponseObject().status(200).json({ message: 'Workflow was started' });
+	return { noWebhookResponse: true, workflowData: [this.helpers.returnJsonArray([body])] };
 }

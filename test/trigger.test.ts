@@ -375,12 +375,15 @@ describe('webhook mode (FluentCRM Pro)', () => {
 	});
 
 	it('emits the posted contact when the secret matches', async () => {
-		const { ctx, status } = receiver('test-key-000', {
+		const { ctx, status, json } = receiver('test-key-000', {
 			'x-n8n-webhook-secret': 'test-key-000',
 		});
 		const out = await trigger.webhook.call(ctx);
 		expect(out.workflowData?.[0]).toEqual([{ json: { id: 7 } }]);
-		expect(status).not.toHaveBeenCalled();
+		// FluentCRM logs the reply in the step's notes: answer with a readable message.
+		expect(status).toHaveBeenCalledWith(200);
+		expect(json).toHaveBeenCalledWith({ message: 'Workflow was started' });
+		expect(out.noWebhookResponse).toBe(true);
 	});
 
 	it('answers 401 and emits nothing when the secret is missing or wrong', async () => {
