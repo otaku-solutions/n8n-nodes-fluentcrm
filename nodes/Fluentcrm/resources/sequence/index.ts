@@ -9,19 +9,18 @@ import type {
 	PostReceiveAction,
 	PreSendAction,
 } from 'n8n-workflow';
-import { NodeApiError } from 'n8n-workflow';
+import { NodeApiError, NodeOperationError } from 'n8n-workflow';
 import { sequenceLocator } from '../../shared/descriptions';
 import {
 	getManyFields,
 	idList,
-	idListBody,
-	keepCurrentValue,
+	jsonValue,
 	operationRouting,
 	resolvePath,
 	outputFields,
 } from '../../shared/routing';
-import { fluentApiRequest } from '../../shared/transport';
-import { CAMPAIGN_FIELDS } from '../campaign';
+import { fluentApiRequest, getPath } from '../../shared/transport';
+import { CAMPAIGN_FIELDS, recipientsBody } from '../campaign';
 import { proSequenceFields, proSequenceLocatorOperations, proSequenceOperations } from './pro';
 
 const show = (operation: string[]) => ({ resource: ['sequence'], operation });
@@ -37,6 +36,7 @@ export const SEQUENCE_SIMPLE_FIELDS = [
 	'created_by',
 	'created_at',
 	'updated_at',
+	'stats',
 ];
 
 const ids = (value: unknown): number[] =>
@@ -56,6 +56,25 @@ export const addContactsBody: PreSendAction = async function (
 	this: IExecuteSingleFunctions,
 	requestOptions: IHttpRequestOptions,
 ): Promise<IHttpRequestOptions> {
+	const addFrom = this.getNodeParameter('addFrom', 'listsTags') as string;
+	if (addFrom === 'dynamicSegment' || addFrom === 'advancedFilters') {
+		const advancedFilters =
+			addFrom === 'advancedFilters'
+				? jsonValue(this, this.getNodeParameter('addFilters', '[]'), 'Advanced Filters')
+				: undefined;
+		let target: IDataObject;
+		try {
+			target = recipientsBody({
+				sendTo: addFrom,
+				segmentSlug: this.getNodeParameter('addSegmentSlug', 'custom_segment'),
+				segmentId: this.getNodeParameter('addSegmentId', 0),
+				advancedFilters,
+			});
+		} catch (error) {
+			throw new NodeOperationError(this.getNode(), (error as Error).message);
+		}
+		return { ...requestOptions, body: { ...target, page: 1 } };
+	}
 	const exclude = this.getNodeParameter('exclude', {}) as IDataObject;
 	return {
 		...requestOptions,
@@ -66,6 +85,51 @@ export const addContactsBody: PreSendAction = async function (
 			page: 1,
 		},
 	};
+};
+
+const SENDER_KEYS: Record<string, string> = {
+	fromName: 'from_name',
+	fromEmail: 'from_email',
+	replyToName: 'reply_to_name',
+	replyToEmail: 'reply_to_email',
+};
+
+/**
+ * preSend for Update: FluentCRM needs the title and replaces `settings` with
+ * what it is sent, so the current sequence is read when the title is left out
+ * or a sender field is set, and the sender fields are merged into its
+ * `settings.mailer_settings` (with `is_custom: yes`).
+ */
+export const updateSequenceBody: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const fields = this.getNodeParameter('updateFields', {}) as IDataObject;
+	const body: IDataObject = { ...((requestOptions.body as IDataObject) ?? {}) };
+	const title = String(fields.title ?? '').trim();
+	if (title) body.title = title;
+	const sender = Object.keys(SENDER_KEYS).filter((key) => fields[key] !== undefined);
+	if (title && sender.length === 0) return { ...requestOptions, body };
+	const { url, qs } = await resolvePath.call(this, GET_PATH);
+	const current = (getPath(
+		await fluentApiRequest.call(this, 'GET', url, qs, undefined, { pro: true }),
+		'sequence',
+	) ?? {}) as IDataObject;
+	if (!title) body.title = current.title;
+	if (sender.length > 0) {
+		const settings = { ...((current.settings as IDataObject) ?? {}) };
+		const mailer: IDataObject = {
+			from_name: '',
+			from_email: '',
+			reply_to_name: '',
+			reply_to_email: '',
+			...((settings.mailer_settings as IDataObject) ?? {}),
+			is_custom: 'yes',
+		};
+		for (const key of sender) mailer[SENDER_KEYS[key]] = String(fields[key] ?? '');
+		body.settings = { ...settings, mailer_settings: mailer };
+	}
+	return { ...requestOptions, body };
 };
 
 const MAX_PAGES = 10_000;
@@ -109,13 +173,33 @@ export const finishAddContacts: PostReceiveAction = async function (
 	return [{ json: { added: Number(first.total ?? 0), matched: Number(first.in_total ?? 0) } }];
 };
 
+const removeBy = (context: IExecuteSingleFunctions) =>
+	context.getNodeParameter('removeBy', 'contact') as string;
+
+/** preSend for Remove Contacts: by contact ID (`subscriber_ids`) or by tracker ID (`tracker_ids`). */
+export const removeContactsBody: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const byTracker = removeBy(this) === 'tracker';
+	const list = byTracker
+		? idList.call(this, 'trackerIds', 'Tracker IDs')
+		: idList.call(this, 'contactIds', 'Contact IDs');
+	return {
+		...requestOptions,
+		body: { [byTracker ? 'tracker_ids' : 'subscriber_ids']: list },
+	};
+};
+
 /** postReceive for Remove Contacts: `{ removed: true, count }`. */
 export const removedContacts: PostReceiveAction = async function (
 	this: IExecuteSingleFunctions,
 ): Promise<INodeExecutionData[]> {
-	return [
-		{ json: { removed: true, count: idList.call(this, 'contactIds', 'Contact IDs').length } },
-	];
+	const list =
+		removeBy(this) === 'tracker'
+			? idList.call(this, 'trackerIds', 'Tracker IDs')
+			: idList.call(this, 'contactIds', 'Contact IDs');
+	return [{ json: { removed: true, count: list.length } }];
 };
 
 export const sequenceOperations: INodeProperties = {
@@ -130,7 +214,7 @@ export const sequenceOperations: INodeProperties = {
 			value: 'addContacts',
 			action: 'Add contacts to email sequence',
 			description:
-				'Requires FluentCRM Pro. Start the sequence for every contact in the chosen lists or tags.',
+				'Requires FluentCRM Pro. Start the sequence for every contact in some lists, tags, a dynamic segment or filters.',
 			routing: operationRouting({
 				method: 'POST',
 				path: `${GET_PATH}/subscribers`,
@@ -220,7 +304,7 @@ export const sequenceOperations: INodeProperties = {
 				method: 'DELETE',
 				path: `${GET_PATH}/subscribers`,
 				pro: true,
-				preSend: [idListBody('contactIds', 'Contact IDs', 'subscriber_ids')],
+				preSend: [removeContactsBody],
 				postReceive: [removedContacts],
 			}),
 		},
@@ -228,14 +312,14 @@ export const sequenceOperations: INodeProperties = {
 			name: 'Update',
 			value: 'update',
 			action: 'Update email sequence',
-			description: 'Requires FluentCRM Pro. Rename an email sequence.',
+			description: "Requires FluentCRM Pro. Rename an email sequence or change its sender.",
 			routing: operationRouting({
 				method: 'PUT',
 				path: GET_PATH,
 				pro: true,
 				rootProperty: 'sequence',
 				simplifyFields: SEQUENCE_SIMPLE_FIELDS,
-				preSend: [keepCurrentValue(GET_PATH, 'sequence', '', 'title')],
+				preSend: [updateSequenceBody],
 			}),
 		},
 		...proSequenceOperations,
@@ -293,23 +377,116 @@ export const sequenceFields: INodeProperties[] = [
 		displayOptions: { show: show(['update']) },
 		options: [
 			{
+				displayName: 'From Email',
+				name: 'fromEmail',
+				type: 'string',
+				placeholder: 'e.g. name@email.com',
+				default: '',
+				description: "The sender's email address for every email in the sequence",
+			},
+			{
+				displayName: 'From Name',
+				name: 'fromName',
+				type: 'string',
+				default: '',
+				description: "The sender's name for every email in the sequence",
+			},
+			{
+				displayName: 'Reply-To Email',
+				name: 'replyToEmail',
+				type: 'string',
+				placeholder: 'e.g. name@email.com',
+				default: '',
+				description: 'Where replies go',
+			},
+			{
+				displayName: 'Reply-To Name',
+				name: 'replyToName',
+				type: 'string',
+				default: '',
+				description: 'The name replies go to',
+			},
+			{
 				displayName: 'Title',
 				name: 'title',
 				description: 'The email sequence name. Contacts never see it.',
 				type: 'string',
 				default: '',
 				placeholder: 'e.g. New customer onboarding',
-				routing: { send: { type: 'body', property: 'title' } },
 			},
 		],
 	},
 	{
-		...segmentOptions('List Names or IDs', 'lists', 'getLists'),
+		displayName: 'Add From',
+		name: 'addFrom',
+		type: 'options',
 		displayOptions: { show: show(['addContacts']) },
+		options: [
+			{ name: 'Lists and Tags', value: 'listsTags' },
+			{
+				name: 'Dynamic Segment',
+				value: 'dynamicSegment',
+				description: 'The contacts a dynamic segment matches',
+			},
+			{
+				name: 'Advanced Filters',
+				value: 'advancedFilters',
+				description: 'The contacts some filter groups match',
+			},
+		],
+		default: 'listsTags',
+		description: 'Which contacts to start the sequence for',
+	},
+	{
+		...segmentOptions('List Names or IDs', 'lists', 'getLists'),
+		displayOptions: { show: { ...show(['addContacts']), addFrom: ['listsTags'] } },
 	},
 	{
 		...segmentOptions('Tag Names or IDs', 'tags', 'getTags'),
-		displayOptions: { show: show(['addContacts']) },
+		displayOptions: { show: { ...show(['addContacts']), addFrom: ['listsTags'] } },
+	},
+	{
+		displayName: 'Segment Type',
+		name: 'addSegmentSlug',
+		type: 'options',
+		displayOptions: { show: { ...show(['addContacts']), addFrom: ['dynamicSegment'] } },
+		options: [
+			{ name: 'AffiliateWP Affiliates', value: 'affiliate_wp' },
+			{ name: 'Custom Segment', value: 'custom_segment' },
+			{ name: 'Easy Digital Downloads Customers', value: 'edd_customers' },
+			{ name: 'Paid Memberships Pro Members', value: 'pmpro_memberships' },
+			{ name: 'WooCommerce Active Subscribers', value: 'wc_active_subscription_customers' },
+			{ name: 'WooCommerce Customers', value: 'wc_customers' },
+			{ name: 'WordPress Users', value: 'wp_users' },
+		],
+		default: 'custom_segment',
+		description:
+			'Which dynamic segment to add. Built-in segments other than WordPress Users need their plugin.',
+	},
+	{
+		displayName: 'Segment ID',
+		name: 'addSegmentId',
+		type: 'number',
+		required: true,
+		displayOptions: {
+			show: {
+				...show(['addContacts']),
+				addFrom: ['dynamicSegment'],
+				addSegmentSlug: ['custom_segment'],
+			},
+		},
+		default: 0,
+		description: "The custom segment's ID. Dynamic Segment > Get Many lists them.",
+	},
+	{
+		displayName: 'Advanced Filters',
+		name: 'addFilters',
+		type: 'json',
+		required: true,
+		displayOptions: { show: { ...show(['addContacts']), addFrom: ['advancedFilters'] } },
+		default: '[]',
+		description:
+			'Filter groups as JSON, the same shape as dynamic segment filters. A contact matching any group is added.',
 	},
 	{
 		displayName: 'Exclude',
@@ -317,11 +494,27 @@ export const sequenceFields: INodeProperties[] = [
 		type: 'collection',
 		placeholder: 'Add Exclusion',
 		default: {},
-		displayOptions: { show: show(['addContacts']) },
+		displayOptions: { show: { ...show(['addContacts']), addFrom: ['listsTags'] } },
 		options: [
 			segmentOptions('List Names or IDs', 'lists', 'getLists'),
 			segmentOptions('Tag Names or IDs', 'tags', 'getTags'),
 		],
+	},
+	{
+		displayName: 'Remove By',
+		name: 'removeBy',
+		type: 'options',
+		displayOptions: { show: show(['removeContacts']) },
+		options: [
+			{ name: 'Contact ID', value: 'contact' },
+			{
+				name: 'Tracker ID',
+				value: 'tracker',
+				description: "The 'ID' of each row 'Get Contacts' returns",
+			},
+		],
+		default: 'contact',
+		description: 'Which IDs to remove the contacts by',
 	},
 	{
 		displayName: 'Contact IDs',
@@ -331,7 +524,17 @@ export const sequenceFields: INodeProperties[] = [
 		default: '',
 		placeholder: 'e.g. 12, 15, 40',
 		description: 'IDs of the contacts, separated by commas',
-		displayOptions: { show: show(['removeContacts']) },
+		displayOptions: { show: { ...show(['removeContacts']), removeBy: ['contact'] } },
+	},
+	{
+		displayName: 'Tracker IDs',
+		name: 'trackerIds',
+		type: 'string',
+		required: true,
+		default: '',
+		placeholder: 'e.g. 3, 4',
+		description: "IDs of the sequence's contact rows, separated by commas",
+		displayOptions: { show: { ...show(['removeContacts']), removeBy: ['tracker'] } },
 	},
 	...getManyFields(show(['getAll', 'getContacts'])),
 	{
@@ -343,6 +546,16 @@ export const sequenceFields: INodeProperties[] = [
 		displayOptions: { show: show(['getAll']) },
 		options: [
 			{
+				displayName: 'Include Stats',
+				name: 'includeStats',
+				type: 'boolean',
+				default: false,
+				description: "Whether to add each sequence's email stats",
+				routing: {
+					send: { type: 'query', property: 'with', value: '={{ $value ? ["stats"] : [] }}' },
+				},
+			},
+			{
 				displayName: 'Search',
 				name: 'search',
 				type: 'string',
@@ -350,6 +563,33 @@ export const sequenceFields: INodeProperties[] = [
 				placeholder: 'e.g. onboarding',
 				description: 'Matches the sequence title',
 				routing: { send: { type: 'query', property: 'search' } },
+			},
+			{
+				displayName: 'Sort By',
+				name: 'orderBy',
+				type: 'options',
+				default: 'id',
+				options: [
+					{ name: 'Created At', value: 'created_at' },
+					{ name: 'ID', value: 'id' },
+					{ name: 'Status', value: 'status' },
+					{ name: 'Title', value: 'title' },
+					{ name: 'Updated At', value: 'updated_at' },
+				],
+				description: 'The field to sort the sequences by',
+				routing: { send: { type: 'query', property: 'orderBy' } },
+			},
+			{
+				displayName: 'Sort Order',
+				name: 'order',
+				type: 'options',
+				default: 'DESC',
+				options: [
+					{ name: 'Ascending', value: 'ASC' },
+					{ name: 'Descending', value: 'DESC' },
+				],
+				description: "The sort direction, used with 'Sort By'",
+				routing: { send: { type: 'query', property: 'order' } },
 			},
 		],
 	},
@@ -369,6 +609,44 @@ export const sequenceFields: INodeProperties[] = [
 				placeholder: 'e.g. nathan',
 				description: 'Matches the contact name or email',
 				routing: { send: { type: 'query', property: 'search' } },
+			},
+			{
+				displayName: 'Sort By',
+				name: 'sortBy',
+				type: 'options',
+				default: 'id',
+				options: [
+					{ name: 'Added At', value: 'created_at' },
+					{ name: 'ID', value: 'id' },
+					{ name: 'Status', value: 'status' },
+				],
+				description: 'The field to sort the contacts by',
+				routing: { send: { type: 'query', property: 'sort_by' } },
+			},
+			{
+				displayName: 'Sort Order',
+				name: 'sortType',
+				type: 'options',
+				default: 'DESC',
+				options: [
+					{ name: 'Ascending', value: 'ASC' },
+					{ name: 'Descending', value: 'DESC' },
+				],
+				description: "The sort direction, used with 'Sort By'",
+				routing: { send: { type: 'query', property: 'sort_type' } },
+			},
+			{
+				displayName: 'Status',
+				name: 'status',
+				type: 'options',
+				default: 'active',
+				options: [
+					{ name: 'Active', value: 'active' },
+					{ name: 'Cancelled', value: 'cancelled' },
+					{ name: 'Completed', value: 'completed' },
+				],
+				description: "Only contacts in this state of the sequence",
+				routing: { send: { type: 'query', property: 'status' } },
 			},
 		],
 	},

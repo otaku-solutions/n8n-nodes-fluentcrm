@@ -242,3 +242,37 @@ describe('field routing', () => {
 		expect(names).toContain('includeIds');
 	});
 });
+
+describe('report and automation fields', () => {
+	it('growth sends a custom comparison range', async () => {
+		const { dateRangeQuery } = await import('../nodes/Fluentcrm/resources/report');
+		const { ctx } = context({
+			reportOptions: {
+				from: '2026-11-01T00:00:00',
+				to: '2026-11-30T00:00:00',
+				compare_type: 'custom',
+				compareFrom: '2026-10-01T00:00:00',
+				compareTo: '2026-10-31T00:00:00',
+			},
+		});
+		const out = await dateRangeQuery.call(ctx, { url: '/reports/subscribers' });
+		expect(out.qs).toEqual({
+			'date_range[0]': '2026-11-01',
+			'date_range[1]': '2026-11-30',
+			'compare_range[0]': '2026-10-01',
+			'compare_range[1]': '2026-10-31',
+		});
+	});
+
+	it('Bulk Add Labels sends apply_labels with funnel_ids and labels', async () => {
+		const { moreAutomationOperations } = await import('../nodes/Fluentcrm/resources/automation/more');
+		const op = moreAutomationOperations.find((o) => o.value === 'bulkAddLabels');
+		const preSend = (op?.routing?.send?.preSend ?? []) as Array<
+			(this: IExecuteSingleFunctions, r: { url: string; body?: IDataObject }) => Promise<{ body?: unknown }>
+		>;
+		const { ctx } = context({ labelAutomationIds: '3, 4', bulkLabelIds: ['1', '2'] });
+		let request: { url: string; body?: IDataObject } = { url: '/funnels/do-bulk-action' };
+		for (const fn of preSend.slice(-3)) request = (await fn.call(ctx, request)) as typeof request;
+		expect(request.body).toEqual({ action_name: 'apply_labels', funnel_ids: [3, 4], labels: [1, 2] });
+	});
+});

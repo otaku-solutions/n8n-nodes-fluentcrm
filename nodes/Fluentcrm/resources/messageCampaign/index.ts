@@ -86,6 +86,7 @@ export async function updateCampaignBody(
 	};
 	if (changes.title) body.title = changes.title;
 	if (changes.messageContent) body.message_content = changes.messageContent;
+	if (changes.nextStep) body.next_step = Number(changes.nextStep);
 	if (changes.recipients !== undefined && changes.recipients !== '') {
 		const value = jsonValue(this, changes.recipients, 'Recipients');
 		if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -371,11 +372,27 @@ const ops: BuiltOperation[] = [
 		],
 		options: [
 			{
+				displayName: 'Delay',
+				name: 'delay',
+				type: 'number',
+				default: 0,
+				description: 'A whole-number delay stored with the campaign',
+			},
+			{
 				displayName: 'Recipients',
 				name: 'settings',
 				type: 'json',
 				default: RECIPIENTS_DEFAULT,
 				description: RECIPIENTS_HINT,
+			},
+			{
+				displayName: 'Scheduled At',
+				name: 'scheduled_at',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. 2027-01-31 09:00:00',
+				description:
+					"A send time stored with the draft, Y-m-d H:i:s in the site's time zone. 'Schedule' is what sends it.",
 			},
 			{
 				displayName: 'Sender Number',
@@ -910,6 +927,14 @@ export const messageCampaignFields: INodeProperties[] = [
 				typeOptions: { rows: 4 },
 				default: '',
 				description: 'The text to send. Smart codes work.',
+			},
+			{
+				displayName: 'Next Editor Step',
+				name: 'nextStep',
+				type: 'number',
+				typeOptions: { minValue: 0 },
+				default: 0,
+				description: "The setup step FluentCRM's campaign editor opens at next",
 			},
 			{
 				displayName: 'Recipients',

@@ -48,18 +48,22 @@ export async function dateRangeQuery(
 	requestOptions: IHttpRequestOptions,
 ): Promise<IHttpRequestOptions> {
 	const options = this.getNodeParameter('reportOptions', {}) as IDataObject;
+	const qs: IDataObject = { ...((requestOptions.qs as IDataObject) ?? {}) };
 	const from = day(options.from);
 	const to = day(options.to);
-	if (!from && !to) return requestOptions;
 	// Flat keys, so PHP reads an array whatever the query serializer does with arrays.
-	return {
-		...requestOptions,
-		qs: {
-			...((requestOptions.qs as IDataObject) ?? {}),
-			'date_range[0]': from,
-			'date_range[1]': to,
-		},
-	};
+	if (from || to) {
+		qs['date_range[0]'] = from;
+		qs['date_range[1]'] = to;
+	}
+	const compareFrom = day(options.compareFrom);
+	const compareTo = day(options.compareTo);
+	if (options.compare_type === 'custom' && (compareFrom || compareTo)) {
+		qs['compare_range[0]'] = compareFrom;
+		qs['compare_range[1]'] = compareTo;
+	}
+	if (!from && !to && !qs['compare_range[0]'] && !qs['compare_range[1]']) return requestOptions;
+	return { ...requestOptions, qs };
 }
 
 /** preSend for Get Email Stats: picks the route for the chosen 'Metric'. */
@@ -113,6 +117,14 @@ export async function emailStatsItem(
 	const metric = this.getNodeParameter('metric', 'sent') as string;
 	return [{ json: { metric, ...series(items[0]?.json.stats) } }];
 }
+
+const EMAIL_TYPE_OPTIONS = [
+	{ name: 'Automation', value: 'funnel_email_campaign' },
+	{ name: 'Campaign', value: 'campaign' },
+	{ name: 'Custom Email', value: 'custom_email_campaign' },
+	{ name: 'Email Sequence', value: 'sequence' },
+	{ name: 'Recurring Campaign', value: 'recurring_campaign' },
+];
 
 const dateOptions: INodeProperties[] = [
 	{
@@ -340,7 +352,18 @@ export const reportFields: INodeProperties[] = [
 		placeholder: 'Add Option',
 		default: {},
 		displayOptions: { show: show(['getEmailPerformance']) },
-		options: dateOptions,
+		options: [
+			{
+				displayName: 'Days',
+				name: 'days',
+				type: 'number',
+				typeOptions: { minValue: 0 },
+				default: 30,
+				description: "How many days back to count, when 'From' and 'To' are empty. 0 counts all time.",
+				routing: { send: { type: 'query', property: 'days' } },
+			},
+			...dateOptions,
+		],
 	},
 	{
 		displayName: 'Options',
@@ -370,10 +393,25 @@ export const reportFields: INodeProperties[] = [
 		displayOptions: { show: show(['getGrowth']) },
 		options: [
 			{
+				displayName: 'Compare From',
+				name: 'compareFrom',
+				type: 'dateTime',
+				default: '',
+				description: "First day of the comparison range, used when 'Compare With' is Custom Range",
+			},
+			{
+				displayName: 'Compare To',
+				name: 'compareTo',
+				type: 'dateTime',
+				default: '',
+				description: "Last day of the comparison range, used when 'Compare With' is Custom Range",
+			},
+			{
 				displayName: 'Compare With',
 				name: 'compare_type',
 				type: 'options',
 				options: [
+					{ name: 'Custom Range', value: 'custom', description: "Set 'Compare From' and 'Compare To'" },
 					{ name: 'No Comparison', value: 'no_comparison' },
 					{ name: 'Previous Month', value: 'previous_month' },
 					{ name: 'Previous Period', value: 'previous_period' },
@@ -419,6 +457,15 @@ export const reportFields: INodeProperties[] = [
 				placeholder: 'e.g. jane@example.com',
 				description: 'Only return emails whose address or subject contains this text',
 				routing: { send: { type: 'query', property: 'search' } },
+			},
+			{
+				displayName: 'Email Types',
+				name: 'types',
+				type: 'multiOptions',
+				options: EMAIL_TYPE_OPTIONS,
+				default: [],
+				description: 'Only return emails of these types',
+				routing: { send: { type: 'query', property: 'types' } },
 			},
 			{
 				displayName: 'Status',

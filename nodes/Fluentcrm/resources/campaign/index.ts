@@ -10,7 +10,9 @@ import { locator } from '../../shared/descriptions';
 import {
 	deletedCount,
 	getManyFields,
+	attachResponseKeys,
 	idListBody,
+	jsonValue,
 	keepCurrentValue,
 	labelIdsBody,
 	markSuccess,
@@ -134,6 +136,17 @@ const CONTENT_MAP: Record<string, string> = {
 	design: 'design_template',
 };
 
+/** Update-only fields → campaign keys on `PUT /campaigns/{id}`. */
+const UPDATE_MAP: Record<string, string> = {
+	slug: 'slug',
+	templateId: 'template_id',
+	utmSource: 'utm_source',
+	utmMedium: 'utm_medium',
+	utmCampaign: 'utm_campaign',
+	utmTerm: 'utm_term',
+	utmContent: 'utm_content',
+};
+
 /** Copies the node's content fields that are set into a campaign update body. */
 export function campaignContent(fields: IDataObject): IDataObject {
 	const body: IDataObject = {};
@@ -167,7 +180,25 @@ export function recipientsBody(params: {
 	tags?: unknown;
 	excludeLists?: unknown;
 	excludeTags?: unknown;
+	segmentSlug?: unknown;
+	segmentId?: unknown;
+	advancedFilters?: unknown;
 }): IDataObject {
+	if (params.sendTo === 'dynamicSegment') {
+		const slug = String(params.segmentSlug ?? '').trim();
+		if (!slug) throw new Error("Choose a segment in 'Segment Type'");
+		return {
+			sending_filter: 'dynamic_segment',
+			dynamic_segment: { slug, id: Number(params.segmentId ?? 0) || 0 },
+		};
+	}
+	if (params.sendTo === 'advancedFilters') {
+		const groups = params.advancedFilters;
+		if (!Array.isArray(groups) || groups.length === 0) {
+			throw new Error("Give at least one filter group in 'Advanced Filters'");
+		}
+		return { sending_filter: 'advanced_filters', advanced_filters: groups };
+	}
 	const subscribers =
 		params.sendTo === 'all'
 			? [{ list: 'all', tag: 'all' }]
@@ -212,9 +243,27 @@ function fail(context: IExecuteSingleFunctions, error: unknown, description?: st
 
 function readRecipients(context: IExecuteSingleFunctions): IDataObject {
 	const extra = context.getNodeParameter('recipientOptions', {}) as IDataObject;
+	const sendTo = context.getNodeParameter('sendTo', 'listsTags') as string;
 	try {
+		if (sendTo === 'dynamicSegment') {
+			return recipientsBody({
+				sendTo,
+				segmentSlug: context.getNodeParameter('recipientSegmentSlug', 'custom_segment'),
+				segmentId: context.getNodeParameter('recipientSegmentId', 0),
+			});
+		}
+		if (sendTo === 'advancedFilters') {
+			return recipientsBody({
+				sendTo,
+				advancedFilters: jsonValue(
+					context,
+					context.getNodeParameter('recipientFilters', '[]'),
+					'Advanced Filters',
+				),
+			});
+		}
 		return recipientsBody({
-			sendTo: context.getNodeParameter('sendTo', 'listsTags') as string,
+			sendTo,
 			lists: context.getNodeParameter('lists', []),
 			tags: context.getNodeParameter('tags', []),
 			excludeLists: extra.excludeLists,
@@ -226,9 +275,24 @@ function readRecipients(context: IExecuteSingleFunctions): IDataObject {
 }
 
 function readSchedule(context: IExecuteSingleFunctions): IDataObject {
-	if ((context.getNodeParameter('when', 'now') as string) === 'now') return {};
+	const when = context.getNodeParameter('when', 'now') as string;
+	const tracking = context.getNodeParameter('trackingOptions', {}) as IDataObject;
+	const body: IDataObject = {};
+	if (tracking.openTracking !== undefined) body.open_tracking = tracking.openTracking;
+	if (tracking.clickTracking !== undefined) body.click_tracking = tracking.clickTracking;
+	if (when === 'now') return body;
 	try {
-		return { scheduled_at: scheduleTime(context.getNodeParameter('sendAt', '')) };
+		if (when === 'range') {
+			return {
+				...body,
+				sending_type: 'range_schedule',
+				scheduled_at: [
+					scheduleTime(context.getNodeParameter('sendFrom', '')),
+					scheduleTime(context.getNodeParameter('sendUntil', '')),
+				],
+			};
+		}
+		return { ...body, scheduled_at: scheduleTime(context.getNodeParameter('sendAt', '')) };
 	} catch (error) {
 		fail(context, error);
 	}
@@ -247,20 +311,55 @@ export const schedulePreSend: PreSendAction = async function (requestOptions) {
 /** preSend for Update: the changed content fields. */
 export const updateCampaignBody: PreSendAction = async function (requestOptions) {
 	const fields = this.getNodeParameter('updateFields', {}) as IDataObject;
-	return { ...requestOptions, body: campaignContent(fields) };
+	const body = campaignContent(fields);
+	for (const [name, key] of Object.entries(UPDATE_MAP)) {
+		const value = fields[name];
+		if (value !== undefined && value !== '') body[key] = value;
+	}
+	if (fields.utmStatus !== undefined) body.utm_status = fields.utmStatus ? 1 : 0;
+	if (fields.scheduledAt) {
+		try {
+			body.scheduled_at = scheduleTime(fields.scheduledAt);
+		} catch (error) {
+			fail(this, error);
+		}
+	}
+	const settings = jsonValue(this, fields.settings, 'Settings');
+	if (settings !== undefined) body.settings = settings as IDataObject;
+	if (fields.subjects !== undefined) {
+		const rows = ((fields.subjects as IDataObject).subject as IDataObject[] | undefined) ?? [];
+		body.update_subjects = true;
+		body.subjects = rows.map((row) => ({ key: Number(row.weight ?? 50), value: row.subject }));
+	}
+	if (fields.nextStep) body.next_step = Number(fields.nextStep);
+	return { ...requestOptions, body };
 };
 
 /** preSend for Send Test. */
 export const sendTestBody: PreSendAction = async function (requestOptions) {
 	const id = Number(await resolveIdParameter.call(this, 'campaignId'));
 	const email = String(this.getNodeParameter('email', '') ?? '').trim();
-	return { ...requestOptions, body: { campaign_id: id, email, test_campaign: 'yes' } };
+	const options = this.getNodeParameter('testOptions', {}) as IDataObject;
+	const unsaved = jsonValue(this, options.unsavedContent, 'Unsaved Content');
+	if (unsaved && typeof unsaved === 'object') {
+		return {
+			...requestOptions,
+			body: { email, test_campaign: 'yes', campaign: unsaved as IDataObject },
+		};
+	}
+	return { ...requestOptions, body: { campaign_id: id, email, test_campaign: 'no' } };
 };
 
 /** preSend for Preview HTML. */
 export const previewBody: PreSendAction = async function (requestOptions) {
 	const id = Number(await resolveIdParameter.call(this, 'campaignId'));
-	return { ...requestOptions, body: { campaign_id: id } };
+	const options = this.getNodeParameter('previewOptions', {}) as IDataObject;
+	const unsaved = jsonValue(this, options.unsavedContent, 'Unsaved Content');
+	const body: IDataObject =
+		unsaved && typeof unsaved === 'object' ? { campaign: unsaved as IDataObject } : { campaign_id: id };
+	if (options.contactId) body.contact_id = Number(options.contactId);
+	if (options.disableSubscriber === true) body.disable_subscriber = 'yes';
+	return { ...requestOptions, body };
 };
 
 /** preSend for Bulk Delete. */
@@ -529,6 +628,7 @@ export const campaignOperations: INodeProperties = {
 				path: byId,
 				rootProperty: 'campaign',
 				simplifyFields: CAMPAIGN_SIMPLE_FIELDS,
+				postReceive: [attachResponseKeys(['emails'])],
 			}),
 		},
 		{
@@ -541,6 +641,7 @@ export const campaignOperations: INodeProperties = {
 				path: '/campaigns/{campaignId}/emails',
 				rootProperty: 'emails',
 				simplifyFields: CAMPAIGN_EMAIL_SIMPLE_FIELDS,
+				postReceive: [attachResponseKeys(['campaign'])],
 			}),
 		},
 		{
@@ -765,6 +866,12 @@ const contentOptions: INodeProperties[] = [
 
 const recipientOps = ['createAndSend', 'setRecipients', 'estimateRecipients'];
 
+const TRACKING_OPTIONS = [
+	{ name: 'Anonymous', value: 'anonymous', description: 'Count it without linking it to the contact' },
+	{ name: 'Off', value: 'no' },
+	{ name: 'Site Default', value: '' },
+];
+
 export const campaignFields: INodeProperties[] = [
 	{
 		...campaignLocator,
@@ -841,9 +948,62 @@ export const campaignFields: INodeProperties[] = [
 		options: [
 			{ name: 'Lists and Tags', value: 'listsTags' },
 			{ name: 'All Contacts', value: 'all' },
+			{
+				name: 'Dynamic Segment',
+				value: 'dynamicSegment',
+				description: 'Requires FluentCRM Pro. The contacts a dynamic segment matches.',
+			},
+			{
+				name: 'Advanced Filters',
+				value: 'advancedFilters',
+				description: 'The contacts some filter groups match',
+			},
 		],
 		default: 'listsTags',
 		description: 'FluentCRM sends only to subscribed contacts',
+	},
+	{
+		displayName: 'Segment Type',
+		name: 'recipientSegmentSlug',
+		type: 'options',
+		displayOptions: { show: { ...show(recipientOps), sendTo: ['dynamicSegment'] } },
+		options: [
+			{ name: 'AffiliateWP Affiliates', value: 'affiliate_wp' },
+			{ name: 'Custom Segment', value: 'custom_segment' },
+			{ name: 'Easy Digital Downloads Customers', value: 'edd_customers' },
+			{ name: 'Paid Memberships Pro Members', value: 'pmpro_memberships' },
+			{ name: 'WooCommerce Active Subscribers', value: 'wc_active_subscription_customers' },
+			{ name: 'WooCommerce Customers', value: 'wc_customers' },
+			{ name: 'WordPress Users', value: 'wp_users' },
+		],
+		default: 'custom_segment',
+		description:
+			'Which dynamic segment to send to. Built-in segments other than WordPress Users need their plugin.',
+	},
+	{
+		displayName: 'Segment ID',
+		name: 'recipientSegmentId',
+		type: 'number',
+		required: true,
+		displayOptions: {
+			show: {
+				...show(recipientOps),
+				sendTo: ['dynamicSegment'],
+				recipientSegmentSlug: ['custom_segment'],
+			},
+		},
+		default: 0,
+		description: "The custom segment's ID. Dynamic Segment > Get Many lists them.",
+	},
+	{
+		displayName: 'Advanced Filters',
+		name: 'recipientFilters',
+		type: 'json',
+		required: true,
+		displayOptions: { show: { ...show(recipientOps), sendTo: ['advancedFilters'] } },
+		default: '[]',
+		description:
+			'Filter groups as JSON, the same shape as dynamic segment filters. A contact matching any group gets the email.',
 	},
 	{
 		displayName: 'List Names or IDs',
@@ -870,7 +1030,7 @@ export const campaignFields: INodeProperties[] = [
 		name: 'recipientOptions',
 		type: 'collection',
 		placeholder: 'Add Option',
-		displayOptions: { show: show(recipientOps) },
+		displayOptions: { show: { ...show(recipientOps), sendTo: ['listsTags', 'all'] } },
 		default: {},
 		options: [
 			{
@@ -902,8 +1062,57 @@ export const campaignFields: INodeProperties[] = [
 		options: [
 			{ name: 'Send Now', value: 'now' },
 			{ name: 'Schedule', value: 'later' },
+			{
+				name: 'Spread Over a Time Range',
+				value: 'range',
+				description: 'Send the emails gradually between two times',
+			},
 		],
 		default: 'now',
+	},
+	{
+		displayName: 'Send From',
+		name: 'sendFrom',
+		type: 'dateTime',
+		required: true,
+		displayOptions: { show: { ...show(['createAndSend', 'schedule']), when: ['range'] } },
+		default: '',
+		description: "When sending starts, in the WordPress site's time zone. A past time starts now.",
+	},
+	{
+		displayName: 'Send Until',
+		name: 'sendUntil',
+		type: 'dateTime',
+		required: true,
+		displayOptions: { show: { ...show(['createAndSend', 'schedule']), when: ['range'] } },
+		default: '',
+		description: "When the last email goes out, in the WordPress site's time zone",
+	},
+	{
+		displayName: 'Tracking',
+		name: 'trackingOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		displayOptions: { show: show(['createAndSend', 'schedule']) },
+		default: {},
+		options: [
+			{
+				displayName: 'Click Tracking',
+				name: 'clickTracking',
+				type: 'options',
+				options: TRACKING_OPTIONS,
+				default: '',
+				description: 'How link clicks are tracked for this campaign',
+			},
+			{
+				displayName: 'Open Tracking',
+				name: 'openTracking',
+				type: 'options',
+				options: TRACKING_OPTIONS,
+				default: '',
+				description: 'How email opens are tracked for this campaign',
+			},
+		],
 	},
 	{
 		displayName: 'Send At',
@@ -933,7 +1142,129 @@ export const campaignFields: INodeProperties[] = [
 		placeholder: 'Add Field',
 		displayOptions: { show: show(['update']) },
 		default: {},
-		options: contentOptions,
+		options: [
+			...contentOptions,
+			{
+				displayName: 'A/B Subjects',
+				name: 'subjects',
+				type: 'fixedCollection',
+				typeOptions: { multipleValues: true },
+				placeholder: 'Add Subject',
+				default: {},
+				description:
+					'Subject lines to test against each other. Give at least two.',
+				options: [
+					{
+						displayName: 'Subject',
+						name: 'subject',
+						values: [
+							{
+								displayName: 'Subject',
+								name: 'subject',
+								type: 'string',
+								default: '',
+								placeholder: 'e.g. Our December news',
+							},
+							{
+								displayName: 'Weight',
+								name: 'weight',
+								type: 'number',
+								typeOptions: { minValue: 1, maxValue: 100 },
+								default: 50,
+								description: 'The share of test emails that get this subject, in percent',
+							},
+						],
+					},
+				],
+			},
+			{
+				displayName: 'Next Editor Step',
+				name: 'nextStep',
+				type: 'options',
+				options: [
+					{ name: 'Compose (Step 1)', value: 1 },
+					{ name: 'Subject and Compliance Check (Step 2)', value: 2 },
+				],
+				default: 1,
+				description:
+					'Move the campaign editor to this step. Step 2 checks that the body has an unsubscribe link.',
+			},
+			{
+				displayName: 'Scheduled At',
+				name: 'scheduledAt',
+				type: 'dateTime',
+				default: '',
+				description: "The stored send time, in the WordPress site's time zone. Schedule sends the campaign.",
+			},
+			{
+				displayName: 'Settings',
+				name: 'settings',
+				type: 'json',
+				default: '{}',
+				description: "The campaign's settings object (template config, mailer, footer), as FluentCRM stores it",
+			},
+			{
+				displayName: 'Slug',
+				name: 'slug',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. december-newsletter',
+			},
+			{
+				displayName: 'Template ID',
+				name: 'templateId',
+				type: 'number',
+				default: 0,
+				description: 'ID of the email template the campaign is based on',
+			},
+			{
+				displayName: 'UTM Campaign',
+				name: 'utmCampaign',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. december',
+				description: 'The utm_campaign value added to links',
+			},
+			{
+				displayName: 'UTM Content',
+				name: 'utmContent',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. header-link',
+				description: 'The utm_content value added to links',
+			},
+			{
+				displayName: 'UTM Medium',
+				name: 'utmMedium',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. email',
+				description: 'The utm_medium value added to links',
+			},
+			{
+				displayName: 'UTM Source',
+				name: 'utmSource',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. fluentcrm',
+				description: 'The utm_source value added to links',
+			},
+			{
+				displayName: 'UTM Tags On',
+				name: 'utmStatus',
+				type: 'boolean',
+				default: true,
+				description: 'Whether FluentCRM adds the UTM values to the links in the email',
+			},
+			{
+				displayName: 'UTM Term',
+				name: 'utmTerm',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. newsletter',
+				description: 'The utm_term value added to links',
+			},
+		],
 	},
 	{
 		displayName: 'Email',
@@ -944,6 +1275,124 @@ export const campaignFields: INodeProperties[] = [
 		displayOptions: { show: show(['sendTest']) },
 		default: '',
 		description: 'The address to send the test email to',
+	},
+	{
+		displayName: 'Options',
+		name: 'testOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		displayOptions: { show: show(['sendTest']) },
+		default: {},
+		options: [
+			{
+				displayName: 'Unsaved Content',
+				name: 'unsavedContent',
+				type: 'json',
+				default: '{}',
+				description:
+					'Use this content instead of the saved campaign: an object with email_subject, email_pre_header, email_body, design_template and settings',
+			},
+		],
+	},
+	{
+		displayName: 'Options',
+		name: 'previewOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		displayOptions: { show: show(['previewHtml']) },
+		default: {},
+		options: [
+			{
+				displayName: 'Contact ID',
+				name: 'contactId',
+				type: 'number',
+				default: 0,
+				description: 'Fill smart codes with this contact. FluentCRM uses a sample contact otherwise.',
+			},
+			{
+				displayName: 'Leave Smart Codes Unfilled',
+				name: 'disableSubscriber',
+				type: 'boolean',
+				default: false,
+				description: 'Whether to render the email without any contact data',
+			},
+			{
+				displayName: 'Unsaved Content',
+				name: 'unsavedContent',
+				type: 'json',
+				default: '{}',
+				description:
+					'Use this content instead of the saved campaign: an object with email_body, email_pre_header, design_template and settings',
+			},
+		],
+	},
+	{
+		displayName: 'Options',
+		name: 'campaignGetOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		displayOptions: { show: show(['get']) },
+		default: {},
+		options: [
+			{
+				displayName: 'Include',
+				name: 'with',
+				type: 'multiOptions',
+				options: [
+					{ name: 'A/B Subjects', value: 'subjects' },
+					{ name: 'Template', value: 'template' },
+				],
+				default: [],
+				description: 'Related records to add to the campaign',
+				routing: { send: { type: 'query', property: 'with' } },
+			},
+			{
+				displayName: 'Include Emails',
+				name: 'viewCampaign',
+				type: 'boolean',
+				default: false,
+				description: 'Whether to add the first page of sent emails as emails. With this on, FluentCRM ignores Include.',
+				routing: { send: { type: 'query', property: 'viewCampaign', value: '={{ $value ? 1 : undefined }}' } },
+			},
+		],
+	},
+	{
+		displayName: 'Options',
+		name: 'campaignEmailOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		displayOptions: { show: show(['getEmails']) },
+		default: {},
+		options: [
+			{
+				displayName: 'Include Campaign',
+				name: 'withCampaign',
+				type: 'boolean',
+				default: false,
+				description: 'Whether to add the campaign record, with its tracking status, to each email',
+				routing: { send: { type: 'query', property: 'with_campaign', value: '={{ $value ? 1 : undefined }}' } },
+			},
+		],
+	},
+	{
+		displayName: 'Options',
+		name: 'campaignListOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		displayOptions: { show: show(['getAll']) },
+		default: {},
+		options: [
+			{
+				displayName: 'Include Stats',
+				name: 'stats',
+				type: 'boolean',
+				default: false,
+				description: 'Whether to add sent, open and click counts to each campaign',
+				routing: {
+					send: { type: 'query', property: 'with', value: '={{ $value ? ["stats"] : [] }}' },
+				},
+			},
+		],
 	},
 	{
 		displayName: 'Campaign IDs',
@@ -964,6 +1413,16 @@ export const campaignFields: INodeProperties[] = [
 		displayOptions: { show: show(['getAll']) },
 		default: {},
 		options: [
+			{
+				displayName: 'Label Names or IDs',
+				name: 'labels',
+				type: 'multiOptions',
+				typeOptions: { loadOptionsMethod: 'getLabels' },
+				default: [],
+				description:
+					'Only campaigns with one of these labels. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				routing: { send: { type: 'query', property: 'labels' } },
+			},
 			{
 				displayName: 'Search',
 				name: 'search',
