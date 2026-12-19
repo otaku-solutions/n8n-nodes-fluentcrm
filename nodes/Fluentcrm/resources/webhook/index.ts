@@ -245,4 +245,23 @@ export const webhookFields: INodeProperties[] = [
 		],
 	},
 	...localLimitFields(show(['getAll'])),
+	{
+		displayName: 'Filters',
+		name: 'filters',
+		type: 'collection',
+		placeholder: 'Add Filter',
+		default: {},
+		displayOptions: { show: show(['getAll']) },
+		options: [
+			{
+				displayName: 'Search',
+				name: 'search',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. signup',
+				description: 'Return only webhooks whose name contains this text',
+				routing: { send: { type: 'query', property: 'search' } },
+			},
+		],
+	},
 ];

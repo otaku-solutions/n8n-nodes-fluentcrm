@@ -1,6 +1,7 @@
 import type {
 	IDataObject,
 	IExecuteSingleFunctions,
+	IHttpRequestOptions,
 	INodeExecutionData,
 	INodeProperties,
 } from 'n8n-workflow';
@@ -20,6 +21,9 @@ import {
 	deletedCount,
 	getManyFields,
 	idListBody,
+	attachResponseKeys,
+	idsOf,
+	jsonValue,
 	operationRouting,
 	simplify,
 	outputFields,
@@ -40,6 +44,38 @@ import {
 import { movedIntoCollection } from '../../shared/versioning';
 
 const show = (operation: string[]) => ({ resource: ['contact'], operation });
+
+/**
+ * preSend for the 'Advanced Filters' filter of Get Many: FluentCRM reads
+ * `filter_type=advanced` and the groups as a JSON string.
+ */
+export async function advancedFiltersQuery(
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const filters = this.getNodeParameter('filters', {}) as IDataObject;
+	const groups = jsonValue(this, filters.advancedFilters, 'Advanced Filters');
+	if (!Array.isArray(groups) || groups.length === 0) return requestOptions;
+	return {
+		...requestOptions,
+		qs: {
+			...((requestOptions.qs as IDataObject) ?? {}),
+			filter_type: 'advanced',
+			advanced_filters: JSON.stringify(groups),
+		},
+	};
+}
+
+/** preSend for Search's 'Always Include IDs' option: `values[]`. */
+export async function searchValuesQuery(
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const options = this.getNodeParameter('searchOptions', {}) as IDataObject;
+	const ids = idsOf(options.values);
+	if (ids.length === 0) return requestOptions;
+	return { ...requestOptions, qs: { ...((requestOptions.qs as IDataObject) ?? {}), values: ids } };
+}
 
 /**
  * postReceive for Get Purchase History: one item per order. Stores answer in
@@ -237,6 +273,7 @@ export const contactOperations: INodeProperties = {
 				path: '/subscribers',
 				rootProperty: 'subscribers.data',
 				simplifyFields: CONTACT_SIMPLE_FIELDS,
+				postReceive: [attachResponseKeys(['status_counts'])],
 			}),
 		},
 		{
@@ -306,6 +343,7 @@ export const contactOperations: INodeProperties = {
 			routing: operationRouting({
 				method: 'GET',
 				path: '/subscribers/search-contacts',
+				preSend: [searchValuesQuery],
 				pager: { sizeKey: 'limit', pageSize: 100, mode: 'offset', stepKey: 'offset' },
 				postReceive: [searchResults, simplify(CONTACT_SIMPLE_FIELDS)],
 			}),
@@ -711,6 +749,26 @@ export const contactFieldsDescription: INodeProperties[] = [
 				routing: { send: { type: 'body', property: 'subscriber.email' } },
 			} as INodeProperties,
 			...contactFields('subscriber.', { tags: 'attach_tags', lists: 'attach_lists' }, true),
+			{
+				displayName: 'Remove From List Names or IDs',
+				name: 'detachLists',
+				type: 'multiOptions',
+				typeOptions: { loadOptionsMethod: 'getLists' },
+				default: [],
+				description:
+					'Lists to take the contact out of. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				routing: { send: { type: 'body', property: 'subscriber.detach_lists' } },
+			} as INodeProperties,
+			{
+				displayName: 'Remove Tag Names or IDs',
+				name: 'detachTags',
+				type: 'multiOptions',
+				typeOptions: { loadOptionsMethod: 'getTags' },
+				default: [],
+				description:
+					'Tags to take off the contact. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				routing: { send: { type: 'body', property: 'subscriber.detach_tags' } },
+			} as INodeProperties,
 		].sort((a, b) => a.displayName.localeCompare(b.displayName)),
 	},
 
@@ -728,6 +786,15 @@ export const contactFieldsDescription: INodeProperties[] = [
 		default: {},
 		displayOptions: { show: show(['getAll']) },
 		options: [
+			{
+				displayName: 'Advanced Filters',
+				name: 'advancedFilters',
+				type: 'json',
+				default: '[]',
+				description:
+					'Filter groups as JSON, the same shape as dynamic segment filters. When set, FluentCRM ignores the simple filters.',
+				routing: { send: { preSend: [advancedFiltersQuery] } },
+			},
 			{
 				displayName: 'Company Names or IDs',
 				name: 'companies',
@@ -756,6 +823,34 @@ export const contactFieldsDescription: INodeProperties[] = [
 				placeholder: 'e.g. nathan',
 				description: 'Matches first name, last name or email',
 				routing: { send: { type: 'query', property: 'search' } },
+			},
+			{
+				displayName: 'Search Custom Fields',
+				name: 'searchCustomFields',
+				type: 'boolean',
+				default: false,
+				description: "Whether 'Search' also matches custom field values",
+				routing: {
+					send: {
+						type: 'query',
+						property: 'search_custom_fields',
+						value: '={{ $value ? "true" : "false" }}',
+					},
+				},
+			},
+			{
+				displayName: 'SMS Statuses',
+				name: 'smsStatuses',
+				type: 'multiOptions',
+				options: [
+					{ name: 'SMS Bounced', value: 'sms_bounced' },
+					{ name: 'SMS Pending', value: 'sms_pending' },
+					{ name: 'SMS Subscribed', value: 'sms_subscribed' },
+					{ name: 'SMS Unsubscribed', value: 'sms_unsubscribed' },
+				],
+				default: [],
+				description: 'Only contacts with one of these SMS statuses (FluentCRM Pro messaging)',
+				routing: { send: { type: 'query', property: 'sms_statuses' } },
 			},
 			{
 				displayName: 'Statuses',
@@ -813,6 +908,139 @@ export const contactFieldsDescription: INodeProperties[] = [
 				],
 				default: 'DESC',
 				routing: { send: { type: 'query', property: 'sort_type' } },
+			},
+		],
+	},
+	{
+		displayName: 'Options',
+		name: 'listOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		default: {},
+		displayOptions: { show: show(['getAll']) },
+		options: [
+			{
+				displayName: 'Include Commerce Data',
+				name: 'hasCommerce',
+				type: 'boolean',
+				default: false,
+				description: "Whether to add each contact's store data, when a store plugin is connected",
+				routing: {
+					send: { type: 'query', property: 'has_commerce', value: '={{ $value ? "true" : "false" }}' },
+				},
+			},
+			{
+				displayName: 'Include Custom Fields',
+				name: 'customFields',
+				type: 'boolean',
+				default: false,
+				description: "Whether to add each contact's custom field values",
+				routing: {
+					send: { type: 'query', property: 'custom_fields', value: '={{ $value ? "true" : "false" }}' },
+				},
+			},
+			{
+				displayName: 'Include Status Counts',
+				name: 'withStatusCounts',
+				type: 'boolean',
+				default: false,
+				description:
+					"Whether to add 'status_counts' to each item: how many matching contacts have each status, ignoring the status filter",
+				routing: {
+					send: {
+						type: 'query',
+						property: 'with_status_counts',
+						value: '={{ $value ? "true" : "false" }}',
+					},
+				},
+			},
+		],
+	},
+	{
+		displayName: 'Options',
+		name: 'getEmailsOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		default: {},
+		displayOptions: { show: show(['getEmails']) },
+		options: [
+			{
+				displayName: 'Source',
+				name: 'tab',
+				type: 'options',
+				options: [
+					{ name: 'FluentCRM Emails', value: 'crm' },
+					{ name: 'FluentSMTP Logs', value: 'fluentsmtp' },
+				],
+				default: 'crm',
+				description: "Which emails to list: FluentCRM's own, or FluentSMTP's email log",
+				routing: { send: { type: 'query', property: 'tab' } },
+			},
+		],
+	},
+	{
+		displayName: 'Sort',
+		name: 'urlClickSort',
+		type: 'collection',
+		placeholder: 'Add Sort',
+		default: {},
+		displayOptions: { show: show(['getUrlClicks']) },
+		options: [
+			{
+				displayName: 'Sort By',
+				name: 'sort_by',
+				type: 'options',
+				options: [
+					{ name: 'Campaign ID', value: 'campaign_id' },
+					{ name: 'Clicks', value: 'counter' },
+					{ name: 'Created At', value: 'created_at' },
+					{ name: 'ID', value: 'id' },
+					{ name: 'Updated At', value: 'updated_at' },
+					{ name: 'URL ID', value: 'url_id' },
+				],
+				default: 'id',
+				description: 'The field to sort the clicks by',
+				routing: { send: { type: 'query', property: 'sort_by' } },
+			},
+			{
+				displayName: 'Sort Order',
+				name: 'sort_type',
+				type: 'options',
+				options: [
+					{ name: 'Ascending', value: 'ASC' },
+					{ name: 'Descending', value: 'DESC' },
+				],
+				default: 'DESC',
+				description: 'Whether to sort from lowest to highest or highest to lowest',
+				routing: { send: { type: 'query', property: 'sort_type' } },
+			},
+		],
+	},
+	{
+		displayName: 'Options',
+		name: 'searchOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		default: {},
+		displayOptions: { show: show(['search']) },
+		options: [
+			{
+				displayName: 'Always Include IDs',
+				name: 'values',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. 12, 15',
+				description: 'Contact IDs to return even when they do not match the search, separated by commas',
+			},
+			{
+				displayName: 'Recent Contacts When Empty',
+				name: 'loadDefault',
+				type: 'boolean',
+				default: false,
+				description: "Whether an empty 'Search' returns the most recent contacts",
+				routing: {
+					send: { type: 'query', property: 'load_default', value: '={{ $value ? "true" : "false" }}' },
+				},
 			},
 		],
 	},

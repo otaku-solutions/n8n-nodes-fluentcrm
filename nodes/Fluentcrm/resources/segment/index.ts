@@ -7,6 +7,7 @@ import type {
 } from 'n8n-workflow';
 import { listLocator, tagLocator } from '../../shared/descriptions';
 import {
+	attachResponseKeys,
 	deletedCount,
 	getManyFields,
 	idListBody,
@@ -45,6 +46,19 @@ export async function createdIds(
  * are built here. Differences: a tag's Get wraps the record in `tag`, a
  * list's Get returns it bare.
  */
+/** preSend for a list's Get Many: 'Include Contact Counts' sends `with[]=subscribersCount`. */
+async function segmentWithQuery(
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const options = this.getNodeParameter('listOptions', {}) as IDataObject;
+	if (options.subscribersCount !== true) return requestOptions;
+	return {
+		...requestOptions,
+		qs: { ...((requestOptions.qs as IDataObject) ?? {}), with: ['subscribersCount'] },
+	};
+}
+
 function segmentResource(kind: 'tag' | 'list'): {
 	operations: INodeProperties;
 	fields: INodeProperties[];
@@ -126,6 +140,8 @@ function segmentResource(kind: 'tag' | 'list'): {
 					path: `/${plural}`,
 					// Tags come as a paginator, lists (3.3.5) as a plain array; unwrap reads both.
 					rootProperty: plural,
+					preSend: [segmentWithQuery],
+					postReceive: [attachResponseKeys([`all_${plural}`])],
 				}),
 			},
 			{
@@ -256,6 +272,55 @@ function segmentResource(kind: 'tag' | 'list'): {
 						'Matches title, slug or description',
 					),
 					routing: { send: { type: 'query', property: 'search' } },
+				},
+			],
+		},
+		{
+			displayName: 'Options',
+			name: 'listOptions',
+			type: 'collection',
+			placeholder: 'Add Option',
+			default: {},
+			displayOptions: { show: show(['getAll']) },
+			options: [
+				{
+					displayName: `Include All ${label}s`,
+					name: 'allItems',
+					type: 'boolean',
+					default: false,
+					description: `Whether to add 'all_${plural}' to each item: the ID, title and slug of every ${kind}`,
+					routing: {
+						send: {
+							type: 'query',
+							property: `all_${plural}`,
+							value: '={{ $value ? "true" : "" }}',
+						},
+					},
+				},
+				...(kind === 'list'
+					? [
+							{
+								displayName: 'Include Contact Counts',
+								name: 'subscribersCount',
+								type: 'boolean' as const,
+								default: false,
+								description: 'Whether to add the number of contacts in each list',
+							},
+						]
+					: []),
+				{
+					displayName: 'Leave Out Counts',
+					name: 'excludeCounts',
+					type: 'boolean',
+					default: false,
+					description: `Whether to skip the contact counts for each ${kind}, which makes the request faster`,
+					routing: {
+						send: {
+							type: 'query',
+							property: 'exclude_counts',
+							value: '={{ $value ? "true" : "" }}',
+						},
+					},
 				},
 			],
 		},

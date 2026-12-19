@@ -717,6 +717,48 @@ const SETTINGS_KEYS = [
 
 export const moreSettingFields: INodeProperties[] = [
 	{
+		displayName: 'Options',
+		name: 'mcpSnippetOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		default: {},
+		displayOptions: { show: show(['getMcpSnippet']) },
+		options: [
+			{
+				displayName: 'Local Development',
+				name: 'localDev',
+				type: 'options',
+				options: [
+					{ name: 'Yes', value: 'yes', description: 'Build the snippet for a local development site' },
+					{ name: 'No', value: 'no', description: 'Build the snippet for a public site' },
+				],
+				default: 'yes',
+				description: 'Whether the site is a local development site. FluentCRM detects it when this is not set.',
+				routing: { send: { type: 'query', property: 'local_dev' } },
+			},
+		],
+	},
+	{
+		displayName: 'Options',
+		name: 'fieldDefinitionOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		default: {},
+		displayOptions: { show: show(['getAutoSubscribe', 'getIntegrations']) },
+		options: [
+			{
+				displayName: 'Include Form Fields',
+				name: 'includeFields',
+				type: 'boolean',
+				default: false,
+				description: 'Whether to add the settings form field definitions to the output',
+				routing: {
+					send: { type: 'query', property: 'with', value: '={{ $value ? ["fields"] : [] }}' },
+				},
+			},
+		],
+	},
+	{
 		displayName: 'MCP Tools On',
 		name: 'mcpEnabled',
 		type: 'boolean',
@@ -1064,6 +1106,25 @@ export const moreSettingFields: INodeProperties[] = [
 				description: 'Only return campaigns whose title matches this text',
 				displayOptions: { show: show(['getArchiveCampaigns']) },
 				routing: { send: { type: 'query', property: 'searchBy' } },
+			},
+		],
+		existing: [
+			{
+				displayName: 'Always Include Campaign IDs',
+				name: 'includeIds',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. 12, 15',
+				description:
+					'Campaign IDs, separated by commas, to add to the result even when the search or limit leaves them out',
+				routing: {
+					send: {
+						type: 'query',
+						property: 'include_ids',
+						value:
+							'={{ String($value).split(",").map(id => id.trim()).filter(id => id !== "") }}',
+					},
+				},
 			},
 		],
 	}),

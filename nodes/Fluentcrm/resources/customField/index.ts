@@ -6,7 +6,7 @@ import type {
 	INodeProperties,
 } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
-import { operationRouting } from '../../shared/routing';
+import { attachResponseKeys, operationRouting, withValues } from '../../shared/routing';
 import { fluentApiRequest, getPath } from '../../shared/transport';
 
 type PreSendAction = (
@@ -237,6 +237,17 @@ export async function fieldItems(
 	return all.slice(0, Number(this.getNodeParameter('limit', 50)));
 }
 
+/** preSend for Get Many: the 'Options' toggles become `with[]` values. */
+export async function fieldsWithQuery(
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const options = this.getNodeParameter('fieldListOptions', {}) as IDataObject;
+	const values = withValues(options, { fieldTypes: 'field_types', fieldGroups: 'field_groups' });
+	if (values.length === 0) return requestOptions;
+	return { ...requestOptions, qs: { ...((requestOptions.qs as IDataObject) ?? {}), with: values } };
+}
+
 /** postReceive for Rename Group: one item per field now in the new group. */
 export async function renamedGroup(
 	this: IExecuteSingleFunctions,
@@ -306,7 +317,8 @@ export const customFieldOperations: INodeProperties = {
 			routing: operationRouting({
 				method: 'GET',
 				path: CUSTOM_FIELD_PATH,
-				postReceive: [fieldItems],
+				preSend: [fieldsWithQuery],
+				postReceive: [fieldItems, attachResponseKeys(['field_types', 'field_groups'])],
 			}),
 		},
 		{
@@ -485,6 +497,30 @@ export const customFieldFields: INodeProperties[] = [
 		default: '',
 		placeholder: 'e.g. Membership',
 		routing: { send: { type: 'body', property: 'new_name' } },
+	},
+	{
+		displayName: 'Options',
+		name: 'fieldListOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		default: {},
+		displayOptions: { show: show(['getAll']) },
+		options: [
+			{
+				displayName: 'Include Field Groups',
+				name: 'fieldGroups',
+				type: 'boolean',
+				default: false,
+				description: "Whether to add 'field_groups' to each item: the groups fields can be put in",
+			},
+			{
+				displayName: 'Include Field Types',
+				name: 'fieldTypes',
+				type: 'boolean',
+				default: false,
+				description: "Whether to add 'field_types' to each item: the field types FluentCRM offers",
+			},
+		],
 	},
 	{
 		displayName: 'Return All',

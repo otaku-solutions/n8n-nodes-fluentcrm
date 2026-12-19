@@ -725,3 +725,150 @@ export function labelIdsBody(bodyKey: string, extra: IDataObject = {}): PreSendA
 export const markSuccess: PostReceiveAction = async function (): Promise<INodeExecutionData[]> {
 	return [{ json: { success: true } }];
 };
+
+/**
+ * postReceive factory: copies top-level response keys (e.g. `status_counts`)
+ * that sit outside the record list onto every returned item. Runs last, so
+ * every 'Output' mode keeps them.
+ */
+export function attachResponseKeys(keys: string[]): PostReceiveAction {
+	return async function (
+		this: IExecuteSingleFunctions,
+		items: INodeExecutionData[],
+		response: IN8nHttpFullResponse,
+	): Promise<INodeExecutionData[]> {
+		const body = (response?.body ?? {}) as IDataObject;
+		const extra: IDataObject = {};
+		for (const key of keys) {
+			if (body && typeof body === 'object' && body[key] !== undefined) extra[key] = body[key];
+		}
+		if (Object.keys(extra).length === 0) return items;
+		return items.map((item) => ({ ...item, json: { ...item.json, ...extra } }));
+	};
+}
+
+/** IDs from a comma-separated string or an array; blanks dropped, kept as numbers. */
+export function idsOf(raw: unknown): number[] {
+	const parts = Array.isArray(raw) ? raw.map(String) : String(raw ?? '').split(',');
+	return parts
+		.map((part) => Number(part.trim()))
+		.filter((id) => Number.isInteger(id) && id > 0);
+}
+
+/**
+ * Reads a JSON parameter value (an object/array, or text from the editor).
+ * Empty text gives `undefined`. Invalid JSON names the parameter in the message.
+ */
+export function jsonValue(
+	context: IExecuteSingleFunctions,
+	raw: unknown,
+	label: string,
+): unknown {
+	if (raw === undefined || raw === null) return undefined;
+	if (typeof raw !== 'string') return raw;
+	if (raw.trim() === '') return undefined;
+	try {
+		return JSON.parse(raw);
+	} catch {
+		throw new NodeOperationError(context.getNode(), `'${label}' isn't valid JSON`, {
+			description: 'Check the brackets and quotes in the value.',
+			itemIndex: itemIndexOf(context),
+		});
+	}
+}
+
+/** `true` → `['a']`-style `with[]` values: the keys of `options` whose value is true. */
+export function withValues(options: IDataObject, map: Record<string, string>): string[] {
+	return Object.entries(map)
+		.filter(([name]) => options[name] === true)
+		.map(([, value]) => value);
+}
+
+/**
+ * preSend factory for bulk routes with a documented select-all mode
+ * (`select_all` + `search`): sends the IDs, or, when the `selection`
+ * parameter is 'all', `select_all` and the 'Search' text instead.
+ */
+export function selectAllBody(spec: {
+	selection: string;
+	ids: string;
+	label: string;
+	key: string;
+	search: string;
+	selectAll: string | boolean;
+}): PreSendAction {
+	return async function (
+		this: IExecuteSingleFunctions,
+		requestOptions: IHttpRequestOptions,
+	): Promise<IHttpRequestOptions> {
+		const body: IDataObject = { ...((requestOptions.body as IDataObject) ?? {}) };
+		if (this.getNodeParameter(spec.selection, 'ids') === 'all') {
+			body.select_all = spec.selectAll;
+			body.search = String(this.getNodeParameter(spec.search, '') ?? '');
+		} else {
+			body[spec.key] = idList.call(this, spec.ids, spec.label);
+		}
+		return { ...requestOptions, body };
+	};
+}
+
+/**
+ * postReceive factory: with select-all, outputs FluentCRM's answer plus
+ * `extra` (e.g. `{ deleted: true }`); with IDs, runs the usual postReceive.
+ */
+export function selectAllResult(
+	selection: string,
+	byIds: PostReceiveAction,
+	extra: IDataObject,
+): PostReceiveAction {
+	return async function (
+		this: IExecuteSingleFunctions,
+		items: INodeExecutionData[],
+		response: IN8nHttpFullResponse,
+	): Promise<INodeExecutionData[]> {
+		if (this.getNodeParameter(selection, 'ids') !== 'all') {
+			return await (
+				byIds as (
+					this: IExecuteSingleFunctions,
+					items: INodeExecutionData[],
+					response: IN8nHttpFullResponse,
+				) => Promise<INodeExecutionData[]>
+			).call(this, items, response);
+		}
+		return [{ json: { ...extra, ...(items[0]?.json ?? {}) } }];
+	};
+}
+
+/** 'Apply To' (IDs or every match) and the select-all 'Search' for a bulk route. */
+export function selectAllFields(
+	show: NonNullable<IDisplayOptions['show']>,
+	spec: { selection: string; search: string; noun: string; idsLabel: string },
+): INodeProperties[] {
+	return [
+		{
+			displayName: 'Apply To',
+			name: spec.selection,
+			type: 'options',
+			options: [
+				{ name: spec.idsLabel, value: 'ids', description: `The ${spec.noun} listed by ID` },
+				{
+					name: `All Matching ${spec.noun.charAt(0).toUpperCase()}${spec.noun.slice(1)}`,
+					value: 'all',
+					description: `Every ${spec.noun.replace(/s$/, '')} that matches 'Search'. An empty search matches all of them.`,
+				},
+			],
+			default: 'ids',
+			description: `Which ${spec.noun} the bulk operation changes`,
+			displayOptions: { show },
+		},
+		{
+			displayName: 'Search',
+			name: spec.search,
+			type: 'string',
+			default: '',
+			placeholder: 'e.g. newsletter',
+			description: `Only ${spec.noun} that match this text. Empty matches every one.`,
+			displayOptions: { show: { ...show, [spec.selection]: ['all'] } },
+		},
+	];
+}
