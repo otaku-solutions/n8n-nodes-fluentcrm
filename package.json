@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-fluentcrm",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "description": "n8n community node for FluentCRM (WordPress CRM and email marketing)",
   "license": "MIT",
   "publishConfig": {
