@@ -9,8 +9,10 @@ import {
 	addToBody,
 	deletedCount,
 	getManyFields,
-	idListBody,
 	operationRouting,
+	selectAllBody,
+	selectAllFields,
+	selectAllResult,
 } from '../../shared/routing';
 import { moreEmailPatternFields, moreEmailPatternOperations } from './more';
 import { movedIntoCollection } from '../../shared/versioning';
@@ -76,15 +78,24 @@ export const emailPatternOperations: INodeProperties = {
 			name: 'Bulk Delete',
 			value: 'bulkDelete',
 			action: 'Bulk delete email patterns',
-			description: 'Permanently remove several email patterns by ID',
+			description: 'Permanently remove several email patterns',
 			routing: operationRouting({
 				method: 'POST',
 				path: '/email-patterns/do-bulk-action',
 				preSend: [
 					addToBody({ action_name: 'delete_patterns' }),
-					idListBody('patternIds', 'Pattern IDs', 'pattern_ids'),
+					selectAllBody({
+						selection: 'patternSelection',
+						ids: 'patternIds',
+						label: 'Pattern IDs',
+						key: 'pattern_ids',
+						search: 'patternSearch',
+						selectAll: true,
+					}),
 				],
-				postReceive: [deletedCount('patternIds')],
+				postReceive: [
+					selectAllResult('patternSelection', deletedCount('patternIds'), { deleted: true }),
+				],
 			}),
 		},
 		{
@@ -216,6 +227,12 @@ export const emailPatternFields: INodeProperties[] = [
 		description: 'The numeric ID of the email pattern. Get Many returns it.',
 		displayOptions: { show: show(['delete', 'get', 'update']) },
 	},
+	...selectAllFields(show(['bulkDelete']), {
+		selection: 'patternSelection',
+		search: 'patternSearch',
+		noun: 'patterns',
+		idsLabel: 'Pattern IDs',
+	}),
 	{
 		displayName: 'Pattern IDs',
 		name: 'patternIds',
@@ -224,7 +241,7 @@ export const emailPatternFields: INodeProperties[] = [
 		default: '',
 		placeholder: 'e.g. 23, 24',
 		description: 'IDs of the email patterns to delete, separated by commas',
-		displayOptions: { show: show(['bulkDelete']) },
+		displayOptions: { show: { ...show(['bulkDelete']), patternSelection: ['ids'] } },
 	},
 	{
 		displayName: 'Category ID',

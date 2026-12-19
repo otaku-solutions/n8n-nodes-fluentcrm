@@ -4,7 +4,7 @@ import type {
 	INodeExecutionData,
 	INodeProperties,
 } from 'n8n-workflow';
-import { markSuccess, operationRouting } from '../../shared/routing';
+import { attachResponseKeys, markSuccess, operationRouting } from '../../shared/routing';
 import { moreSettingFields, moreSettingOperations } from './more';
 import { proSettingFields, proSettingOperations } from './pro';
 
@@ -67,6 +67,7 @@ export const settingOperations: INodeProperties = {
 				method: 'GET',
 				path: '/setting/double-optin',
 				rootProperty: 'settings',
+				postReceive: [attachResponseKeys(['global_double_optin', 'settings_fields'])],
 			}),
 		},
 		{
@@ -87,6 +88,36 @@ export const settingOperations: INodeProperties = {
 };
 
 export const settingFields: INodeProperties[] = [
+	{
+		displayName: 'Options',
+		name: 'doubleOptinOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		default: {},
+		displayOptions: { show: show(['getDoubleOptin']) },
+		options: [
+			{
+				displayName: 'Include Form Fields',
+				name: 'settingsFields',
+				type: 'boolean',
+				default: false,
+				description: 'Whether to add the settings form field definitions as settings_fields',
+				routing: {
+					send: { type: 'query', property: 'with', value: '={{ $value ? ["settings_fields"] : [] }}' },
+				},
+			},
+			{
+				displayName: 'List ID',
+				name: 'listId',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. 7',
+				description:
+					"Read this list's own double opt-in settings. FluentCRM falls back to the global settings when the list has none.",
+				routing: { send: { type: 'query', property: 'list_id' } },
+			},
+		],
+	},
 	{
 		displayName: 'Job',
 		name: 'hook',

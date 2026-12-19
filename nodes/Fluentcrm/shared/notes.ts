@@ -241,6 +241,26 @@ export function noteResource(spec: NoteResourceSpec): {
 				},
 			],
 		},
+		{
+			displayName: 'Options',
+			name: 'noteListOptions',
+			type: 'collection',
+			placeholder: 'Add Option',
+			default: {},
+			displayOptions: { show: show(['getAll']) },
+			options: [
+				{
+					displayName: 'Always Include Note ID',
+					name: 'includeId',
+					type: 'number',
+					default: 0,
+					typeOptions: { minValue: 0 },
+					description:
+						'A note to return even when it is not on the current page or does not match the search',
+					routing: { send: { type: 'query', property: 'include_id' } },
+				},
+			],
+		},
 		...outputFields(show(['getAll']), NOTE_FIELDS),
 	];
 

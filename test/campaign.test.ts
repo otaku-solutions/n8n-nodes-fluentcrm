@@ -5,12 +5,14 @@ import {
 	campaignContent,
 	createAndSendPreSend,
 	createCampaignPreSend,
+	previewBody,
 	recipientsBody,
 	scheduledCampaign,
 	schedulePreSend,
 	scheduleTime,
 	segmentRows,
 	sendTestBody,
+	updateCampaignBody,
 	withStats,
 } from '../nodes/Fluentcrm/resources/campaign';
 
@@ -188,7 +190,76 @@ describe('other request bodies', () => {
 	it('sendTestBody sends one address', async () => {
 		const { ctx } = context({ campaignId: rl('4'), email: ' a@example.com ' });
 		const out = await sendTestBody.call(ctx, { url: '/campaigns/send-test-email' });
-		expect(out.body).toEqual({ campaign_id: 4, email: 'a@example.com', test_campaign: 'yes' });
+		expect(out.body).toEqual({ campaign_id: 4, email: 'a@example.com', test_campaign: 'no' });
+	});
+
+	it('sendTestBody sends unsaved content as the test campaign', async () => {
+		const { ctx } = context({
+			campaignId: rl('4'),
+			email: 'a@example.com',
+			testOptions: { unsavedContent: '{"email_subject":"Hi","email_body":"<p>x</p>"}' },
+		});
+		const out = await sendTestBody.call(ctx, { url: '/campaigns/send-test-email' });
+		expect(out.body).toEqual({
+			email: 'a@example.com',
+			test_campaign: 'yes',
+			campaign: { email_subject: 'Hi', email_body: '<p>x</p>' },
+		});
+	});
+
+	it('previewBody sends the contact and the hide option', async () => {
+		const { ctx } = context({
+			campaignId: rl('4'),
+			previewOptions: { contactId: 40, disableSubscriber: true },
+		});
+		const out = await previewBody.call(ctx, { url: '/campaigns/email-preview-html' });
+		expect(out.body).toEqual({ campaign_id: 4, contact_id: 40, disable_subscriber: 'yes' });
+	});
+
+	it('updateCampaignBody maps the update-only fields', async () => {
+		const { ctx } = context({
+			updateFields: {
+				subject: 'S',
+				slug: 'dec',
+				utmSource: 'fluentcrm',
+				utmStatus: true,
+				scheduledAt: '2027-01-31T09:00:00',
+				settings: '{"template_config":{}}',
+				subjects: { subject: [{ subject: 'A', weight: 60 }, { subject: 'B', weight: 40 }] },
+				nextStep: 2,
+			},
+		});
+		const out = await updateCampaignBody.call(ctx, { url: '/campaigns/4' });
+		expect(out.body).toEqual({
+			email_subject: 'S',
+			slug: 'dec',
+			utm_source: 'fluentcrm',
+			utm_status: 1,
+			scheduled_at: '2027-01-31 09:00:00',
+			settings: { template_config: {} },
+			update_subjects: true,
+			subjects: [
+				{ key: 60, value: 'A' },
+				{ key: 40, value: 'B' },
+			],
+			next_step: 2,
+		});
+	});
+
+	it('schedulePreSend spreads sending over a range with tracking choices', async () => {
+		const { ctx } = context({
+			when: 'range',
+			sendFrom: '2027-01-31T09:00:00',
+			sendUntil: '2027-01-31T17:00:00',
+			trackingOptions: { openTracking: 'anonymous', clickTracking: 'no' },
+		});
+		const out = await schedulePreSend.call(ctx, { url: '/campaigns/4/schedule' });
+		expect(out.body).toEqual({
+			open_tracking: 'anonymous',
+			click_tracking: 'no',
+			sending_type: 'range_schedule',
+			scheduled_at: ['2027-01-31 09:00:00', '2027-01-31 17:00:00'],
+		});
 	});
 
 	it('bulkDeleteCampaignsBody sends delete_campaigns', async () => {

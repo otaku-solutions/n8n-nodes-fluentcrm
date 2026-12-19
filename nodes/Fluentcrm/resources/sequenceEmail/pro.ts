@@ -1,4 +1,5 @@
 import type { IDataObject, IExecuteSingleFunctions, IHttpRequestOptions } from 'n8n-workflow';
+import { applyOrFail } from './fields';
 import { buildResource, type BuiltOperation } from '../../shared/builder';
 import { resolveIdParameter } from '../../shared/routing';
 import { fluentApiRequest, getPath } from '../../shared/transport';
@@ -42,26 +43,16 @@ export async function saveEmailBody(
 	const subject = String(this.getNodeParameter('saveSubject', '') ?? '');
 	const body = String(this.getNodeParameter('saveBody', '') ?? '');
 	const options = this.getNodeParameter('saveOptions', {}) as IDataObject;
-	if (subject) {
-		email.email_subject = subject;
-		email.title = subject;
-	}
-	if (body) email.email_body = body;
-	if (options.preheader !== undefined) email.email_pre_header = options.preheader;
-	if (options.delay !== undefined || options.delayUnit !== undefined) {
-		const settings = { ...((email.settings as IDataObject) ?? {}) };
-		const timings = { ...((settings.timings as IDataObject) ?? {}) };
-		if (options.delay !== undefined) timings.delay = String(options.delay);
-		if (options.delayUnit !== undefined) timings.delay_unit = options.delayUnit;
-		settings.timings = timings;
-		email.settings = settings;
-	}
-	if (!email.design_template) email.design_template = 'simple';
-	delete email.id;
+	const next = applyOrFail(this, email, {
+		...options,
+		subject,
+		body,
+	});
+	delete next.id;
 	const result: IDataObject = {
 		route_method: mailId > 0 ? 'update' : 'create',
 		sequence_id: Number(sequenceId),
-		email,
+		email: next,
 	};
 	if (mailId > 0) result.mail_id = mailId;
 	return { ...requestOptions, body: result };
@@ -138,6 +129,31 @@ const ops: BuiltOperation[] = [
 		],
 		options: [
 			{
+				displayName: 'Allowed Days',
+				name: 'allowedDays',
+				type: 'string',
+				in: 'none',
+				default: '',
+				placeholder: 'e.g. Mon,Wed,Fri',
+				description:
+					'Send only on these days, comma-separated: Mon, Tue, Wed, Thu, Fri, Sat, Sun. Empty sends on any day.',
+			},
+			{
+				displayName: 'Design',
+				name: 'design',
+				type: 'options',
+				in: 'none',
+				default: 'simple',
+				options: [
+					{ name: 'Classic', value: 'classic' },
+					{ name: 'Plain', value: 'plain' },
+					{ name: 'Raw HTML', value: 'raw_html' },
+					{ name: 'Simple', value: 'simple' },
+					{ name: 'Visual Builder', value: 'visual_builder' },
+				],
+				description: 'The email layout FluentCRM wraps the body in',
+			},
+			{
 				displayName: 'Preheader',
 				name: 'preheader',
 				type: 'string',
@@ -161,6 +177,94 @@ const ops: BuiltOperation[] = [
 				default: 'days',
 				options: DELAY_UNITS,
 				description: 'The unit of the wait',
+			},
+			{
+				displayName: 'Send From',
+				name: 'sendFrom',
+				type: 'string',
+				in: 'none',
+				default: '',
+				placeholder: 'e.g. 09:00',
+				description:
+					"Start of the time window to send in, HH:MM in the site's time zone. Empty both to send at any time.",
+			},
+			{
+				displayName: 'Send Until',
+				name: 'sendUntil',
+				type: 'string',
+				in: 'none',
+				default: '',
+				placeholder: 'e.g. 17:00',
+				description: "End of the time window to send in, HH:MM in the site's time zone",
+			},
+			{
+				displayName: 'Template ID',
+				name: 'templateId',
+				type: 'number',
+				in: 'none',
+				default: 0,
+				description: 'ID of the email template the email is based on',
+			},
+			{
+				displayName: 'UTM Campaign',
+				name: 'utmCampaign',
+				type: 'string',
+				in: 'none',
+				default: '',
+				placeholder: 'e.g. onboarding',
+				description: 'The utm_campaign value added to links',
+			},
+			{
+				displayName: 'UTM Content',
+				name: 'utmContent',
+				type: 'string',
+				in: 'none',
+				default: '',
+				placeholder: 'e.g. header-link',
+				description: 'The utm_content value added to links',
+			},
+			{
+				displayName: 'UTM Medium',
+				name: 'utmMedium',
+				type: 'string',
+				in: 'none',
+				default: '',
+				placeholder: 'e.g. email',
+				description: 'The utm_medium value added to links',
+			},
+			{
+				displayName: 'UTM Source',
+				name: 'utmSource',
+				type: 'string',
+				in: 'none',
+				default: '',
+				placeholder: 'e.g. fluentcrm',
+				description: 'The utm_source value added to links',
+			},
+			{
+				displayName: 'UTM Tags On',
+				name: 'utmStatus',
+				type: 'boolean',
+				in: 'none',
+				default: true,
+				description: 'Whether FluentCRM adds the UTM values to the links in the email',
+			},
+			{
+				displayName: 'UTM Term',
+				name: 'utmTerm',
+				type: 'string',
+				in: 'none',
+				default: '',
+				placeholder: 'e.g. welcome',
+				description: 'The utm_term value added to links',
+			},
+			{
+				displayName: 'Visual Builder Design',
+				name: 'visualDesign',
+				type: 'json',
+				in: 'none',
+				default: '{}',
+				description: "The visual builder's design JSON, used when 'Design' is Visual Builder",
 			},
 		],
 	},

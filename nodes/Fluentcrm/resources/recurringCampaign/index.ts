@@ -9,6 +9,7 @@ import { NodeOperationError } from 'n8n-workflow';
 import { buildResource, type BuiltOperation, type FieldSpec } from '../../shared/builder';
 import { optionalParameter } from '../../shared/versioning';
 import { fluentApiRequest } from '../../shared/transport';
+import { applyUtmFields } from '../sequenceEmail/fields';
 
 /**
  * FluentCRM Pro recurring campaigns: an email that FluentCRM rebuilds and sends
@@ -148,9 +149,10 @@ export async function emailDataBody(
 	if (options.preHeader !== undefined) campaign.email_pre_header = options.preHeader;
 	if (options.designTemplate) campaign.design_template = options.designTemplate;
 	if (options.templateId) campaign.template_id = options.templateId;
+	const withUtm = applyUtmFields(campaign, options);
 	return {
 		...requestOptions,
-		body: { campaign_id: this.getNodeParameter('recurringCampaignId', 0), campaign },
+		body: { campaign_id: this.getNodeParameter('recurringCampaignId', 0), campaign: withUtm },
 	};
 }
 
@@ -412,6 +414,59 @@ const ops: BuiltOperation[] = [
 					{ name: 'Simple', value: 'simple' },
 				],
 				description: 'The email design',
+			},
+			{
+				displayName: 'UTM Campaign',
+				name: 'utmCampaign',
+				type: 'string',
+				in: 'none',
+				default: '',
+				placeholder: 'e.g. weekly-digest',
+				description: 'The utm_campaign value added to links',
+			},
+			{
+				displayName: 'UTM Content',
+				name: 'utmContent',
+				type: 'string',
+				in: 'none',
+				default: '',
+				placeholder: 'e.g. header-link',
+				description: 'The utm_content value added to links',
+			},
+			{
+				displayName: 'UTM Medium',
+				name: 'utmMedium',
+				type: 'string',
+				in: 'none',
+				default: '',
+				placeholder: 'e.g. email',
+				description: 'The utm_medium value added to links',
+			},
+			{
+				displayName: 'UTM Source',
+				name: 'utmSource',
+				type: 'string',
+				in: 'none',
+				default: '',
+				placeholder: 'e.g. fluentcrm',
+				description: 'The utm_source value added to links',
+			},
+			{
+				displayName: 'UTM Tags On',
+				name: 'utmStatus',
+				type: 'boolean',
+				in: 'none',
+				default: true,
+				description: 'Whether FluentCRM adds the UTM values to the links in the email',
+			},
+			{
+				displayName: 'UTM Term',
+				name: 'utmTerm',
+				type: 'string',
+				in: 'none',
+				default: '',
+				placeholder: 'e.g. digest',
+				description: 'The utm_term value added to links',
 			},
 		],
 	},

@@ -7,7 +7,12 @@ import type {
 	INodePropertyOptions,
 } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
-import { addToBody, idListBody, operationRouting } from '../../shared/routing';
+import {
+	addToBody,
+	operationRouting,
+	selectAllBody,
+	selectAllFields,
+} from '../../shared/routing';
 
 /**
  * Template routes for the editor: every published template at once and the
@@ -69,7 +74,14 @@ export const moreTemplateOperations: INodePropertyOptions[] = [
 			path: '/templates/do-bulk-action',
 			preSend: [
 				addToBody({ action_name: 'change_template_status' }),
-				idListBody('statusTemplateIds', 'Template IDs', 'template_ids'),
+				selectAllBody({
+					selection: 'statusTemplateSelection',
+					ids: 'statusTemplateIds',
+					label: 'Template IDs',
+					key: 'template_ids',
+					search: 'statusTemplateSearch',
+					selectAll: 'true',
+				}),
 			],
 		}),
 	},
@@ -88,6 +100,12 @@ export const moreTemplateOperations: INodePropertyOptions[] = [
 ];
 
 export const moreTemplateFields: INodeProperties[] = [
+	...selectAllFields(show(['setStatus']), {
+		selection: 'statusTemplateSelection',
+		search: 'statusTemplateSearch',
+		noun: 'templates',
+		idsLabel: 'Template IDs',
+	}),
 	{
 		displayName: 'Template IDs',
 		name: 'statusTemplateIds',
@@ -96,7 +114,7 @@ export const moreTemplateFields: INodeProperties[] = [
 		default: '',
 		placeholder: 'e.g. 39, 40',
 		description: 'IDs of the templates to change, separated by commas',
-		displayOptions: { show: show(['setStatus']) },
+		displayOptions: { show: { ...show(['setStatus']), statusTemplateSelection: ['ids'] } },
 	},
 	{
 		displayName: 'Status',

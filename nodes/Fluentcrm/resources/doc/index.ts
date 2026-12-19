@@ -5,7 +5,12 @@ import type {
 	INodeProperties,
 } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
-import { applyLimit, localLimitFields, operationRouting } from '../../shared/routing';
+import {
+	applyLimit,
+	attachResponseKeys,
+	localLimitFields,
+	operationRouting,
+} from '../../shared/routing';
 import { movedIntoCollection, optionalParameter } from '../../shared/versioning';
 
 /**
@@ -95,7 +100,7 @@ export const docOperations: INodeProperties = {
 			routing: operationRouting({
 				method: 'GET',
 				path: '/docs/addons',
-				postReceive: [addonItems],
+				postReceive: [addonItems, attachResponseKeys(['experimental_features'])],
 			}),
 		},
 		{
@@ -114,6 +119,31 @@ export const docOperations: INodeProperties = {
 };
 
 export const docFields: INodeProperties[] = [
+	{
+		displayName: 'Options',
+		name: 'addonOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		default: {},
+		displayOptions: { show: { resource: ['doc'], operation: ['getAddons'] } },
+		options: [
+			{
+				displayName: 'Include Experimental Features',
+				name: 'experimentalFeatures',
+				type: 'boolean',
+				default: false,
+				description:
+					"Whether to add 'experimental_features' to each item: FluentCRM's experimental feature settings",
+				routing: {
+					send: {
+						type: 'query',
+						property: 'with',
+						value: '={{ $value ? ["experimental_features"] : [] }}',
+					},
+				},
+			},
+		],
+	},
 	{
 		displayName: 'Article ID',
 		name: 'docId',

@@ -228,6 +228,81 @@ export const moreCampaignFields: INodeProperties[] = [
 			},
 		],
 	}),
+	{
+		displayName: 'Options',
+		name: 'statusOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		displayOptions: { show: show(['getStatus']) },
+		default: {},
+		options: [
+			{
+				displayName: 'Request Counter',
+				name: 'requestCounter',
+				type: 'number',
+				default: 0,
+				description:
+					'The polling count. On every 4th request FluentCRM also clears emails stuck in sending.',
+				routing: { send: { type: 'query', property: 'request_counter' } },
+			},
+		],
+	},
+	{
+		displayName: 'Options',
+		name: 'resyncOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		displayOptions: { show: show(['resyncRevenue']) },
+		default: {},
+		options: [
+			{
+				displayName: 'Silent Recount',
+				name: 'auto',
+				type: 'boolean',
+				default: false,
+				description:
+					'Whether to recount only when every stored order is still there, without clearing the record. FluentCRM limits how often this runs.',
+				routing: { send: { type: 'body', property: 'auto', value: '={{ $value ? "yes" : "no" }}' } },
+			},
+		],
+	},
+	{
+		displayName: 'Sort',
+		name: 'recipientSort',
+		type: 'collection',
+		placeholder: 'Add Sort',
+		displayOptions: { show: show(['getRecipients']) },
+		default: {},
+		options: [
+			{
+				displayName: 'Sort By',
+				name: 'sortBy',
+				type: 'options',
+				options: [
+					{ name: 'Created', value: 'created_at' },
+					{ name: 'Email', value: 'email' },
+					{ name: 'First Name', value: 'first_name' },
+					{ name: 'ID', value: 'id' },
+					{ name: 'Last Name', value: 'last_name' },
+				],
+				default: 'id',
+				description: 'The field to sort the recipients by',
+				routing: { send: { type: 'query', property: 'sort_by' } },
+			},
+			{
+				displayName: 'Sort Order',
+				name: 'sortType',
+				type: 'options',
+				options: [
+					{ name: 'Ascending', value: 'asc' },
+					{ name: 'Descending', value: 'desc' },
+				],
+				default: 'desc',
+				description: 'Whether to sort from lowest to highest or highest to lowest',
+				routing: { send: { type: 'query', property: 'sort_type' } },
+			},
+		],
+	},
 	...getManyFields(show(['getRecipients'])),
 	...outputFields(show(['getRecipients']), CONTACT_FIELDS),
 ];

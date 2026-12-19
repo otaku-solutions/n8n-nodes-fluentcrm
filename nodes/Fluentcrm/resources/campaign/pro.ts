@@ -318,6 +318,28 @@ const ops: BuiltOperation[] = [
 				default: 55,
 				description: 'Words in each excerpt',
 			},
+			{
+				displayName: 'Taxonomy Terms',
+				name: 'taxTypes',
+				type: 'json',
+				in: 'query',
+				key: 'taxTypes.0',
+				default: '{}',
+				description:
+					'Only posts with these terms: taxonomy slugs mapped to term names, e.g. {"category": ["News"]}',
+			},
+			{
+				displayName: 'Taxonomy Match',
+				name: 'operator',
+				type: 'options',
+				in: 'query',
+				default: 'OR',
+				options: [
+					{ name: 'Any Taxonomy (OR)', value: 'OR' },
+					{ name: 'Every Taxonomy (AND)', value: 'AND' },
+				],
+				description: "How the taxonomies in 'Taxonomy Terms' combine",
+			},
 		],
 	},
 	{

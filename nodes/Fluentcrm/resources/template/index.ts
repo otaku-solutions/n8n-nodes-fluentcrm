@@ -9,10 +9,13 @@ import { templateLocator } from '../../shared/descriptions';
 import {
 	deletedCount,
 	getManyFields,
-	idListBody,
 	operationRouting,
+	selectAllBody,
+	selectAllFields,
+	selectAllResult,
 	resolveIdParameter,
 	outputFields,
+	jsonValue,
 } from '../../shared/routing';
 import { moreTemplateFields, moreTemplateOperations } from './more';
 import { fluentApiRequest, getPath } from '../../shared/transport';
@@ -94,6 +97,8 @@ export function applyTemplateFields(current: IDataObject, fields: IDataObject): 
 		const value = fields[name];
 		if (value !== undefined && value !== '') next[key] = value;
 	}
+	if (fields.editType) next.edit_type = fields.editType;
+	if (fields.settings !== undefined && fields.settings !== '') next.settings = fields.settings;
 	return next;
 }
 
@@ -120,6 +125,7 @@ export const createTemplateBody: PreSendAction = async function (requestOptions)
 		{ design_template: 'simple', edit_type: 'html' },
 		{
 			...extra,
+			settings: jsonValue(this, extra.settings, 'Settings') as IDataObject | undefined,
 			name: this.getNodeParameter('name', ''),
 			subject: this.getNodeParameter('subject', ''),
 			body: this.getNodeParameter('body', ''),
@@ -137,7 +143,11 @@ export const updateTemplateBody: PreSendAction = async function (requestOptions)
 	const id = await resolveIdParameter.call(this, 'templateId');
 	const current = await readTemplate.call(this, id);
 	const fields = this.getNodeParameter('updateFields', {}) as IDataObject;
-	return { ...requestOptions, body: { template: applyTemplateFields(current, fields) } };
+	const settings = jsonValue(this, fields.settings, 'Settings') as IDataObject | undefined;
+	return {
+		...requestOptions,
+		body: { template: applyTemplateFields(current, { ...fields, settings }) },
+	};
 };
 
 /** postReceive for Get: the template record has no ID of its own; add it. */
@@ -161,10 +171,14 @@ export async function savedTemplate(
 
 /** preSend for Bulk Delete. */
 export const bulkDeleteTemplatesBody: PreSendAction = async function (requestOptions) {
-	const withIds = await idListBody('templateIds', 'Template IDs', 'template_ids').call(
-		this,
-		requestOptions,
-	);
+	const withIds = await selectAllBody({
+		selection: 'templateSelection',
+		ids: 'templateIds',
+		label: 'Template IDs',
+		key: 'template_ids',
+		search: 'templateSearch',
+		selectAll: 'true',
+	}).call(this, requestOptions);
 	return {
 		...withIds,
 		body: { ...((withIds.body as IDataObject) ?? {}), action_name: 'delete_templates' },
@@ -190,7 +204,9 @@ export const templateOperations: INodeProperties = {
 				method: 'POST',
 				path: '/templates/do-bulk-action',
 				preSend: [bulkDeleteTemplatesBody],
-				postReceive: [deletedCount('templateIds')],
+				postReceive: [
+					selectAllResult('templateSelection', deletedCount('templateIds'), { deleted: true }),
+				],
 			}),
 		},
 		{
@@ -328,11 +344,28 @@ const templateFieldOptions: INodeProperties[] = [
 		placeholder: 'e.g. Welcome Email',
 	},
 	{
+		displayName: 'Editor Type',
+		name: 'editType',
+		type: 'string',
+		default: '',
+		placeholder: 'e.g. html',
+		description:
+			"The editor the template is edited in, such as 'html'. On Update, FluentCRM clears it when left out, so the node keeps the current one.",
+	},
+	{
 		displayName: 'Preheader',
 		name: 'preheader',
 		type: 'string',
 		default: '',
 		description: 'The preview text email clients show after the subject',
+	},
+	{
+		displayName: 'Settings',
+		name: 'settings',
+		type: 'json',
+		default: '{}',
+		description:
+			"Template settings as JSON: 'template_config' (e.g. content_padding) and 'footer_settings' (custom_footer, footer_content). Replaces the stored settings.",
 	},
 	{
 		displayName: 'Subject',
@@ -388,7 +421,9 @@ export const templateFields: INodeProperties[] = [
 		placeholder: 'Add Field',
 		displayOptions: { show: show(['create']) },
 		default: {},
-		options: templateFieldOptions.filter((field) => ['design', 'preheader'].includes(field.name)),
+		options: templateFieldOptions.filter((field) =>
+			['design', 'editType', 'preheader', 'settings'].includes(field.name),
+		),
 	},
 	{
 		displayName: 'Update Fields',
@@ -399,12 +434,18 @@ export const templateFields: INodeProperties[] = [
 		default: {},
 		options: templateFieldOptions,
 	},
+	...selectAllFields(show(['bulkDelete']), {
+		selection: 'templateSelection',
+		search: 'templateSearch',
+		noun: 'templates',
+		idsLabel: 'Template IDs',
+	}),
 	{
 		displayName: 'Template IDs',
 		name: 'templateIds',
 		type: 'string',
 		required: true,
-		displayOptions: { show: show(['bulkDelete']) },
+		displayOptions: { show: { ...show(['bulkDelete']), templateSelection: ['ids'] } },
 		default: '',
 		placeholder: 'e.g. 12, 15, 40',
 		description: 'The IDs of the templates to delete, separated by commas',
@@ -425,6 +466,18 @@ export const templateFields: INodeProperties[] = [
 				default: '',
 				description: 'Only templates whose name contains this text',
 				routing: { send: { type: 'query', property: 'search' } },
+			},
+			{
+				displayName: 'Statuses',
+				name: 'types',
+				type: 'multiOptions',
+				options: [
+					{ name: 'Draft', value: 'draft' },
+					{ name: 'Published', value: 'publish' },
+				],
+				default: [],
+				description: 'Only templates with one of these statuses',
+				routing: { send: { type: 'query', property: 'types' } },
 			},
 			{
 				displayName: 'Sort By',

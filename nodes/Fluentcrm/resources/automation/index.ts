@@ -13,6 +13,7 @@ import {
 	idList,
 	idListBody,
 	addToBody,
+	attachResponseKeys,
 	labelIdsBody,
 	markSuccess,
 	keepCurrentValue,
@@ -315,6 +316,7 @@ export const automationOperations: INodeProperties = {
 				path: byId,
 				rootProperty: 'funnel',
 				simplifyFields: AUTOMATION_SIMPLE_FIELDS,
+				postReceive: [attachResponseKeys(['blocks', 'block_fields', 'funnel_sequences'])],
 			}),
 		},
 		{
@@ -349,6 +351,7 @@ export const automationOperations: INodeProperties = {
 				path: '/funnels/{automationId}/subscribers',
 				rootProperty: 'funnel_subscribers',
 				simplifyFields: [...AUTOMATION_RUN_SIMPLE_FIELDS, 'subscriber'],
+				postReceive: [attachResponseKeys(['funnel', 'sequences'])],
 			}),
 		},
 		{
@@ -384,6 +387,7 @@ export const automationOperations: INodeProperties = {
 				path: '/funnels',
 				rootProperty: 'funnels',
 				simplifyFields: AUTOMATION_SIMPLE_FIELDS,
+				postReceive: [attachResponseKeys(['triggers'])],
 			}),
 		},
 		{
@@ -672,6 +676,26 @@ export const automationFields: INodeProperties[] = [
 		default: {},
 		options: [
 			{
+				displayName: 'Label Names or IDs',
+				name: 'labels',
+				type: 'multiOptions',
+				typeOptions: { loadOptionsMethod: 'getLabels' },
+				default: [],
+				description:
+					'Only automations with one of these labels. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				routing: { send: { type: 'query', property: 'labels' } },
+			},
+			{
+				displayName: 'List Names or IDs',
+				name: 'lists',
+				type: 'multiOptions',
+				typeOptions: { loadOptionsMethod: 'getLists' },
+				default: [],
+				description:
+					'Only automations whose trigger uses one of these lists. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				routing: { send: { type: 'query', property: 'lists' } },
+			},
+			{
 				displayName: 'Search',
 				name: 'search',
 				type: 'string',
@@ -679,6 +703,7 @@ export const automationFields: INodeProperties[] = [
 				description: 'Only automations whose title contains this text',
 				routing: { send: { type: 'query', property: 'search' } },
 			},
+
 			{
 				displayName: 'Sort By',
 				name: 'sortBy',
@@ -704,6 +729,93 @@ export const automationFields: INodeProperties[] = [
 				default: 'DESC',
 				routing: { send: { type: 'query', property: 'sort_type' } },
 			},
+			{
+				displayName: 'Statuses',
+				name: 'statuses',
+				type: 'multiOptions',
+				options: [
+					{ name: 'Draft', value: 'draft' },
+					{ name: 'Published', value: 'published' },
+				],
+				default: [],
+				description: 'Only automations with one of these statuses',
+				routing: { send: { type: 'query', property: 'statuses' } },
+			},
+			{
+				displayName: 'Tag Names or IDs',
+				name: 'tags',
+				type: 'multiOptions',
+				typeOptions: { loadOptionsMethod: 'getTags' },
+				default: [],
+				description:
+					'Only automations whose trigger uses one of these tags. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				routing: { send: { type: 'query', property: 'tags' } },
+			},
+		],
+	},
+	{
+		displayName: 'Options',
+		name: 'automationListOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		displayOptions: { show: show(['getAll']) },
+		default: {},
+		options: [
+			{
+				displayName: 'Include Triggers',
+				name: 'triggers',
+				type: 'boolean',
+				default: false,
+				description: 'Whether to add the trigger catalog as triggers to each item',
+				routing: {
+					send: { type: 'query', property: 'with', value: '={{ $value ? ["triggers"] : [] }}' },
+				},
+			},
+		],
+	},
+	{
+		displayName: 'Options',
+		name: 'automationGetOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		displayOptions: { show: show(['get']) },
+		default: {},
+		options: [
+			{
+				displayName: 'Include',
+				name: 'with',
+				type: 'multiOptions',
+				options: [
+					{ name: 'Block Fields', value: 'block_fields', description: 'The settings fields of each block' },
+					{ name: 'Blocks', value: 'blocks', description: 'The blocks the editor offers' },
+					{ name: 'Steps', value: 'funnel_sequences', description: 'The automation steps' },
+				],
+				default: [],
+				description: 'Extra data to add to the output',
+				routing: { send: { type: 'query', property: 'with' } },
+			},
+		],
+	},
+	{
+		displayName: 'Options',
+		name: 'automationContactOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		displayOptions: { show: show(['getContacts']) },
+		default: {},
+		options: [
+			{
+				displayName: 'Include',
+				name: 'with',
+				type: 'multiOptions',
+				options: [
+					{ name: 'Automation', value: 'funnel', description: 'The automation record' },
+					{ name: 'Steps', value: 'sequences', description: 'The automation steps' },
+				],
+				default: [],
+				description: 'Extra data to add to each item',
+				routing: { send: { type: 'query', property: 'with' } },
+			},
 		],
 	},
 	{
@@ -721,6 +833,15 @@ export const automationFields: INodeProperties[] = [
 				default: '',
 				description: 'Only contacts whose name or email contains this text',
 				routing: { send: { type: 'query', property: 'search' } },
+			},
+			{
+				displayName: 'Step ID',
+				name: 'sequenceId',
+				type: 'number',
+				default: 0,
+				typeOptions: { minValue: 0 },
+				description: "Only contacts that have reached this step. 'Get' with the Steps option lists the step IDs.",
+				routing: { send: { type: 'query', property: 'sequence_id' } },
 			},
 			{
 				displayName: 'Status',

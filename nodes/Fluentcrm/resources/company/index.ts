@@ -14,6 +14,7 @@ import {
 	getManyFields,
 	idList,
 	idListBody,
+	idsOf,
 	keepCurrentValue,
 	operationRouting,
 	resolveIdParameter,
@@ -102,18 +103,30 @@ export const bulkUpdateBody: PreSendAction = async function (
 	requestOptions: IHttpRequestOptions,
 ): Promise<IHttpRequestOptions> {
 	const property = this.getNodeParameter('bulkProperty', 'category') as string;
-	const value =
-		property === 'type'
-			? (this.getNodeParameter('newType', '') as string)
-			: (this.getNodeParameter('newCategory', '') as string);
+	const spec: Record<string, [string, string]> = {
+		category: ['change_company_category', 'newCategory'],
+		type: ['change_company_type', 'newType'],
+	};
+	const [action, parameter] = spec[property] ?? spec.category;
 	return {
 		...requestOptions,
 		body: {
 			...((requestOptions.body as IDataObject) ?? {}),
-			action_name: property === 'type' ? 'change_company_type' : 'change_company_category',
-			new_status: value,
+			action_name: action,
+			new_status: this.getNodeParameter(parameter, '') as string,
 		},
 	};
+};
+
+/** preSend for Search's 'Always Include IDs': `values[]`. */
+export const companySearchValues: PreSendAction = async function (
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const options = this.getNodeParameter('searchOptions', {}) as IDataObject;
+	const ids = idsOf(options.values);
+	if (ids.length === 0) return requestOptions;
+	return { ...requestOptions, qs: { ...((requestOptions.qs as IDataObject) ?? {}), values: ids } };
 };
 
 /** postReceive for Bulk Update: `{ updated: true, count }`. */
@@ -149,7 +162,7 @@ export const companyOperations: INodeProperties = {
 			name: 'Bulk Delete',
 			value: 'bulkDelete',
 			action: 'Bulk delete companies',
-			description: 'Permanently remove several companies by ID',
+			description: 'Permanently remove several companies',
 			routing: operationRouting({
 				method: 'POST',
 				path: '/companies/do-bulk-action',
@@ -165,7 +178,7 @@ export const companyOperations: INodeProperties = {
 			name: 'Bulk Update',
 			value: 'bulkUpdate',
 			action: 'Bulk update companies',
-			description: 'Change the category or type of several companies by ID',
+			description: 'Change the category or type of several companies',
 			routing: operationRouting({
 				method: 'POST',
 				path: '/companies/do-bulk-action',
@@ -260,6 +273,7 @@ export const companyOperations: INodeProperties = {
 				method: 'GET',
 				path: '/companies/search',
 				module: companiesModule,
+				preSend: [companySearchValues],
 				rootProperty: 'results',
 			}),
 		},
@@ -320,7 +334,7 @@ const text = (
 	routing: { send: { type: 'body', property: key } },
 });
 
-function companyFields(includeName: boolean): INodeProperties[] {
+function companyFields(includeName: boolean, isCreate = false): INodeProperties[] {
 	const fields: INodeProperties[] = [
 		text('Address Line 1', 'addressLine1', 'address_line_1', 'e.g. 1 Main Street'),
 		text('Address Line 2', 'addressLine2', 'address_line_2', 'e.g. Suite 200'),
@@ -350,6 +364,15 @@ function companyFields(includeName: boolean): INodeProperties[] {
 		),
 		text('Logo URL', 'logo', 'logo', 'e.g. https://example.com/logo.png'),
 		...(includeName ? [text('Name', 'name', 'name', 'e.g. Acme Inc')] : []),
+		{
+			displayName: 'Owner Contact ID',
+			name: 'ownerId',
+			type: 'number',
+			default: 0,
+			typeOptions: { minValue: 0 },
+			description: 'ID of the contact who owns the company',
+			routing: { send: { type: 'body', property: 'owner_id' } },
+		},
 		text('Phone', 'phone', 'phone', 'e.g. +4930123456'),
 		text('Postal Code', 'postalCode', 'postal_code', 'e.g. 10115'),
 		text('State', 'state', 'state', 'e.g. Berlin'),
@@ -357,6 +380,18 @@ function companyFields(includeName: boolean): INodeProperties[] {
 		text('Type', 'type', 'type', 'e.g. customer'),
 		text('Website', 'website', 'website', 'e.g. https://example.com'),
 	];
+	if (isCreate) {
+		fields.splice(fields.findIndex((field) => field.name === 'country') + 1, 0, {
+			displayName: 'Contact ID to Link',
+			name: 'intendedContactId',
+			type: 'number',
+			default: 0,
+			typeOptions: { minValue: 0 },
+			description:
+				"Link the new company to this contact, and make it the contact's primary company if it has none",
+			routing: { send: { type: 'body', property: 'intended_contact_id' } },
+		});
+	}
 	return fields;
 }
 
@@ -420,7 +455,7 @@ export const companyFieldsDescription: INodeProperties[] = [
 		required: true,
 		default: 0,
 		typeOptions: { minValue: 1 },
-		description: "The WordPress user ID of the company's owner",
+		description: "The contact ID of the company's owner",
 		displayOptions: { show: { ...show(['setProperty']), property: ['owner_id'] } },
 		routing: { send: { type: 'body', property: 'value' } },
 	},
@@ -492,6 +527,33 @@ export const companyFieldsDescription: INodeProperties[] = [
 	},
 	{
 		displayName: 'Options',
+		name: 'searchOptions',
+		type: 'collection',
+		placeholder: 'Add Option',
+		default: {},
+		displayOptions: { show: show(['search']) },
+		options: [
+			{
+				displayName: 'Always Include IDs',
+				name: 'values',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. 3, 8',
+				description: 'Company IDs to return even when they do not match, separated by commas',
+			},
+			{
+				displayName: 'Exclude Companies of Contact ID',
+				name: 'subscriberId',
+				type: 'number',
+				default: 0,
+				typeOptions: { minValue: 0 },
+				description: 'Leave out the companies this contact already belongs to',
+				routing: { send: { type: 'query', property: 'subscriber_id' } },
+			},
+		],
+	},
+	{
+		displayName: 'Options',
 		name: 'options',
 		type: 'collection',
 		placeholder: 'Add Option',
@@ -532,7 +594,7 @@ export const companyFieldsDescription: INodeProperties[] = [
 		placeholder: 'Add Field',
 		default: {},
 		displayOptions: { show: show(['create']) },
-		options: companyFields(false),
+		options: companyFields(false, true),
 	},
 	{
 		displayName: 'Update Fields',
@@ -596,6 +658,65 @@ export const companyFieldsDescription: INodeProperties[] = [
 				...text('Search', 'search', 'search', 'e.g. acme'),
 				description: 'Matches the company name and other text fields',
 				routing: { send: { type: 'query', property: 'search' } },
+			},
+			{
+				displayName: 'Category Names or IDs',
+				name: 'categories',
+				type: 'multiOptions',
+				typeOptions: { loadOptionsMethod: 'getCompanyCategories' },
+				default: [],
+				description:
+					'Only companies in these categories. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				routing: { send: { type: 'query', property: 'inline_filters.company_categories' } },
+			},
+			{
+				displayName: 'Type Names or IDs',
+				name: 'types',
+				type: 'multiOptions',
+				typeOptions: { loadOptionsMethod: 'getCompanyTypes' },
+				default: [],
+				description:
+					'Only companies of these types. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+				routing: { send: { type: 'query', property: 'inline_filters.company_types' } },
+			},
+		],
+	},
+	{
+		displayName: 'Sort',
+		name: 'sort',
+		type: 'collection',
+		placeholder: 'Add Sort',
+		default: {},
+		displayOptions: { show: show(['getAll']) },
+		options: [
+			{
+				displayName: 'Sort By',
+				name: 'sortBy',
+				type: 'options',
+				options: [
+					{ name: 'Created At', value: 'created_at' },
+					{ name: 'Employees', value: 'employees_number' },
+					{ name: 'ID', value: 'id' },
+					{ name: 'Industry', value: 'industry' },
+					{ name: 'Name', value: 'name' },
+					{ name: 'Type', value: 'type' },
+					{ name: 'Updated At', value: 'updated_at' },
+				],
+				default: 'id',
+				description: 'The field to sort the results by',
+				routing: { send: { type: 'query', property: 'sort_by' } },
+			},
+			{
+				displayName: 'Sort Order',
+				name: 'sortOrder',
+				type: 'options',
+				options: [
+					{ name: 'Ascending', value: 'ASC' },
+					{ name: 'Descending', value: 'DESC' },
+				],
+				default: 'DESC',
+				description: 'Whether to sort from lowest to highest or highest to lowest',
+				routing: { send: { type: 'query', property: 'sort_order' } },
 			},
 		],
 	},

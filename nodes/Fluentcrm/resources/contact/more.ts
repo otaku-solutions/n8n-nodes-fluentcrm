@@ -8,7 +8,8 @@ import type {
 } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
 import { contactStatusOptions, contactTypeOptions } from '../../shared/descriptions';
-import { idList, operationRouting } from '../../shared/routing';
+import { idList, idsOf, jsonValue, operationRouting } from '../../shared/routing';
+import { fluentApiRequest } from '../../shared/transport';
 import { movedIntoCollection, optionalParameter } from '../../shared/versioning';
 
 /**
@@ -40,10 +41,12 @@ export async function bulkActionBody(
 	requestOptions: IHttpRequestOptions,
 ): Promise<IHttpRequestOptions> {
 	const action = this.getNodeParameter('bulkAction') as string;
-	const body: IDataObject = {
-		action_name: action,
-		subscriber_ids: idList.call(this, 'contactIds', 'Contact IDs'),
-	};
+	const body: IDataObject = { action_name: action };
+	if (this.getNodeParameter('bulkSelection', 'ids') === 'all') {
+		Object.assign(body, allContactsSelection(this, action));
+	} else {
+		body.subscriber_ids = idList.call(this, 'contactIds', 'Contact IDs');
+	}
 	if (OPTION_ACTIONS.includes(action)) {
 		const raw = this.getNodeParameter(action.includes('tags') ? 'bulkTags' : 'bulkLists', []);
 		body.action_options = (Array.isArray(raw) ? raw : String(raw).split(','))
@@ -84,6 +87,78 @@ export async function bulkActionBody(
 	return { ...requestOptions, body };
 }
 
+/**
+ * The select-all part of a bulk action body: `is_all`, the `contact_query`
+ * filter and, for deletes, the `expected_total` safety check.
+ */
+function allContactsSelection(context: IExecuteSingleFunctions, action: string): IDataObject {
+	const filters = context.getNodeParameter('bulkContactFilters', {}) as IDataObject;
+	const advanced = jsonValue(context, filters.advancedFilters, 'Advanced Filters');
+	const query: IDataObject = {
+		filter_type: Array.isArray(advanced) && advanced.length > 0 ? 'advanced' : 'simple',
+	};
+	if (query.filter_type === 'advanced') {
+		query.advanced_filters = JSON.stringify(advanced);
+	} else {
+		if (filters.search) query.search = String(filters.search);
+		const statuses = filters.statuses as string[] | undefined;
+		if (statuses?.length) query.statuses = statuses;
+		for (const key of ['lists', 'tags', 'company_ids']) {
+			const ids = idsOf(filters[key]);
+			if (ids.length) query[key] = ids;
+		}
+	}
+	const selection: IDataObject = { is_all: 'yes', contact_query: query, last_id: 0 };
+	const expected = context.getNodeParameter('expectedTotal', 0) as number;
+	if (action === 'delete_contacts' && expected > 0) selection.expected_total = expected;
+	return selection;
+}
+
+/**
+ * postReceive for Bulk Action: with 'All Matching Contacts', FluentCRM works in
+ * chunks, so the node sends the next chunk (`last_id`, and `max_contact_id` for
+ * deletes) until FluentCRM answers `is_completed`.
+ */
+export async function bulkActionLoop(
+	this: IExecuteSingleFunctions,
+	items: INodeExecutionData[],
+): Promise<INodeExecutionData[]> {
+	if (this.getNodeParameter('bulkSelection', 'ids') !== 'all') return items;
+	const request = await bulkActionBody.call(this, { url: '' });
+	const body = request.body as IDataObject;
+	let last = items[0]?.json ?? {};
+	let completed = Number(last.completed_contacts ?? 0);
+	let calls = 1;
+	while (last.is_completed !== true && calls < 1000) {
+		const lastId = Number(last.last_contact_id ?? 0);
+		if (!lastId || Number(last.completed_contacts ?? 0) === 0) break;
+		const next: IDataObject = { ...body, last_id: lastId };
+		delete next.expected_total;
+		if (last.max_contact_id !== undefined) next.max_contact_id = last.max_contact_id;
+		else if (body.max_contact_id !== undefined) next.max_contact_id = body.max_contact_id;
+		body.max_contact_id = next.max_contact_id;
+		last = (await fluentApiRequest.call(
+			this,
+			'POST',
+			'/subscribers/do-bulk-action',
+			{},
+			next,
+		)) as IDataObject;
+		completed += Number(last.completed_contacts ?? 0);
+		calls += 1;
+	}
+	return [
+		{
+			json: {
+				message: last.message,
+				completed_contacts: completed,
+				is_completed: last.is_completed === true,
+				batches: calls,
+			},
+		},
+	];
+}
+
 /** preSend for Get Adjacent Contact IDs: list filters FluentCRM uses to order the contacts. */
 export async function adjacentQuery(
 	this: IExecuteSingleFunctions,
@@ -95,6 +170,13 @@ export async function adjacentQuery(
 		filter_type: 'simple',
 		current_id: this.getNodeParameter('currentContactId'),
 	};
+	const advanced = jsonValue(this, options.advancedFilters, 'Advanced Filters');
+	if (Array.isArray(advanced) && advanced.length > 0) {
+		qs.filter_type = 'advanced';
+		qs.advanced_filters = JSON.stringify(advanced);
+	}
+	const statuses = options.statuses as string[] | undefined;
+	if (statuses?.length) qs.statuses = statuses;
 	if (options.search) qs.search = options.search;
 	if (options.sort_by) qs.sort_by = options.sort_by;
 	if (options.sort_type) qs.sort_type = options.sort_type;
@@ -228,6 +310,7 @@ export const moreContactOperations: INodePropertyOptions[] = [
 			method: 'POST',
 			path: '/subscribers/do-bulk-action',
 			preSend: [bulkActionBody],
+			postReceive: [bulkActionLoop],
 		}),
 	},
 	{
@@ -385,6 +468,22 @@ export const moreContactFields: INodeProperties[] = [
 		],
 	},
 	{
+		displayName: 'Apply To',
+		name: 'bulkSelection',
+		type: 'options',
+		options: [
+			{ name: 'Contact IDs', value: 'ids', description: 'The contacts listed in Contact IDs' },
+			{
+				name: 'All Matching Contacts',
+				value: 'all',
+				description: 'Every contact that matches the filters, worked through in chunks',
+			},
+		],
+		default: 'ids',
+		description: 'Which contacts the bulk action changes',
+		displayOptions: { show: show(['bulkAction']) },
+	},
+	{
 		displayName: 'Contact IDs',
 		name: 'contactIds',
 		type: 'string',
@@ -392,7 +491,78 @@ export const moreContactFields: INodeProperties[] = [
 		default: '',
 		placeholder: 'e.g. 12, 15, 31',
 		description: 'IDs of the contacts to change, separated by commas',
-		displayOptions: { show: show(['bulkAction']) },
+		displayOptions: { show: { ...show(['bulkAction']), bulkSelection: ['ids'] } },
+	},
+	{
+		displayName: 'Contact Filters',
+		name: 'bulkContactFilters',
+		type: 'collection',
+		placeholder: 'Add Filter',
+		default: {},
+		description: 'Which contacts to change. With no filters, every contact is changed.',
+		displayOptions: { show: { ...show(['bulkAction']), bulkSelection: ['all'] } },
+		options: [
+			{
+				displayName: 'Advanced Filters',
+				name: 'advancedFilters',
+				type: 'json',
+				default: '[]',
+				description:
+					'Filter groups as JSON, the same shape as dynamic segment filters. When set, the other filters are ignored.',
+			},
+			{
+				displayName: 'Company IDs',
+				name: 'company_ids',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. 3, 8',
+				description: 'Only contacts in these companies, separated by commas',
+			},
+			{
+				displayName: 'List IDs',
+				name: 'lists',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. 1, 4',
+				description: 'Only contacts in these lists, separated by commas',
+			},
+			{
+				displayName: 'Search',
+				name: 'search',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. nathan',
+				description: 'Only contacts whose name or email matches this text',
+			},
+			{
+				displayName: 'Statuses',
+				name: 'statuses',
+				type: 'multiOptions',
+				options: contactStatusOptions,
+				default: [],
+				description: 'Only contacts with one of these statuses',
+			},
+			{
+				displayName: 'Tag IDs',
+				name: 'tags',
+				type: 'string',
+				default: '',
+				placeholder: 'e.g. 2, 6',
+				description: 'Only contacts with these tags, separated by commas',
+			},
+		],
+	},
+	{
+		displayName: 'Expected Total',
+		name: 'expectedTotal',
+		type: 'number',
+		typeOptions: { minValue: 0 },
+		default: 0,
+		description:
+			'The number of contacts you expect to delete. If more match, FluentCRM deletes nothing and answers with the real count. 0 skips the check.',
+		displayOptions: {
+			show: { ...show(['bulkAction']), bulkSelection: ['all'], bulkAction: ['delete_contacts'] },
+		},
 	},
 	{
 		displayName: 'Tag Names or IDs',
@@ -512,6 +682,14 @@ export const moreContactFields: INodeProperties[] = [
 		displayOptions: { show: show(['getAdjacentIds']) },
 		options: [
 			{
+				displayName: 'Advanced Filters',
+				name: 'advancedFilters',
+				type: 'json',
+				default: '[]',
+				description:
+					'Filter groups as JSON, the same shape as dynamic segment filters. When set, FluentCRM uses advanced filtering.',
+			},
+			{
 				displayName: 'Search',
 				name: 'search',
 				type: 'string',
@@ -543,6 +721,14 @@ export const moreContactFields: INodeProperties[] = [
 					{ name: 'Ascending', value: 'ASC' },
 					{ name: 'Descending', value: 'DESC' },
 				],
+			},
+			{
+				displayName: 'Statuses',
+				name: 'statuses',
+				type: 'multiOptions',
+				options: contactStatusOptions,
+				default: [],
+				description: 'Only contacts with one of these statuses',
 			},
 		],
 	},
