@@ -149,6 +149,29 @@ const ops: BuiltOperation[] = [
 		],
 		options: [
 			{
+				displayName: 'Include Commerce Data',
+				name: 'has_commerce',
+				type: 'options',
+				in: 'query',
+				default: '',
+				options: [
+					{ name: 'Yes', value: 'yes' },
+					{ name: 'No', value: '' },
+				],
+				description:
+					"Whether to add each contact's store data from the active commerce integration",
+			},
+			{
+				displayName: 'List IDs',
+				name: 'lists',
+				type: 'string',
+				in: 'query',
+				list: true,
+				default: '',
+				placeholder: 'e.g. 1,4',
+				description: 'Only contacts in any of these lists. Comma-separated list IDs.',
+			},
+			{
 				displayName: 'Search',
 				name: 'search',
 				type: 'string',
@@ -176,6 +199,27 @@ const ops: BuiltOperation[] = [
 					{ name: 'Descending', value: 'DESC' },
 				],
 				description: "The sort direction, used with 'Sort By'",
+			},
+			{
+				displayName: 'Statuses',
+				name: 'statuses',
+				type: 'string',
+				in: 'query',
+				list: true,
+				default: '',
+				placeholder: 'e.g. subscribed,pending',
+				description:
+					'Only contacts with any of these statuses. Comma-separated: subscribed, pending, unsubscribed, bounced, complained, spammed, transactional.',
+			},
+			{
+				displayName: 'Tag IDs',
+				name: 'tags',
+				type: 'string',
+				in: 'query',
+				list: true,
+				default: '',
+				placeholder: 'e.g. 2,3',
+				description: 'Only contacts with any of these tags. Comma-separated tag IDs.',
 			},
 			{
 				displayName: 'Include Custom Fields',
