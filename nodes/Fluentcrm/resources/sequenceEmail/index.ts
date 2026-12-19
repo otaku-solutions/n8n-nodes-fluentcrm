@@ -22,6 +22,9 @@ import {
 	proSequenceEmailOperations,
 	proSequenceEmailSequenceOperations,
 } from './pro';
+import { applyOrFail, DAYS, utmFieldOptions } from './fields';
+
+export { applyEmailFields, applyUtmFields, UTM_KEYS, utmFieldOptions } from './fields';
 
 const show = (operation: string[]) => ({ resource: ['sequenceEmail'], operation });
 const BASE = '/sequences/{sequenceId}/email';
@@ -60,27 +63,6 @@ function itemIndexOf(context: IExecuteSingleFunctions): number {
 	}
 }
 
-/** Puts the user's fields onto an email record, the shape FluentCRM's editor saves. */
-export function applyEmailFields(email: IDataObject, fields: IDataObject): IDataObject {
-	const next: IDataObject = { ...email };
-	if (fields.subject !== undefined && fields.subject !== '') {
-		next.email_subject = fields.subject;
-		next.title = fields.subject;
-	}
-	if (fields.body !== undefined && fields.body !== '') next.email_body = fields.body;
-	if (fields.preheader !== undefined) next.email_pre_header = fields.preheader;
-	if (fields.delay !== undefined || fields.delayUnit !== undefined) {
-		const settings = { ...((next.settings as IDataObject) ?? {}) };
-		const timings = { ...((settings.timings as IDataObject) ?? {}) };
-		if (fields.delay !== undefined) timings.delay = String(fields.delay);
-		if (fields.delayUnit !== undefined) timings.delay_unit = fields.delayUnit;
-		settings.timings = timings;
-		next.settings = settings;
-	}
-	if (!next.design_template) next.design_template = 'simple';
-	return next;
-}
-
 async function currentEmail(this: IExecuteSingleFunctions, template: string): Promise<IDataObject> {
 	const { url } = await resolvePath.call(this, template);
 	const response = await fluentApiRequest.call(this, 'GET', url, { with: ['sequence'] }, undefined, {
@@ -101,7 +83,7 @@ export const createEmailBody: PreSendAction = async function (
 ): Promise<IHttpRequestOptions> {
 	const blank = await currentEmail.call(this, `${BASE}/0`);
 	const additional = this.getNodeParameter('additionalFields', {}) as IDataObject;
-	const email = applyEmailFields(blank, {
+	const email = applyOrFail(this, blank, {
 		...additional,
 		subject: this.getNodeParameter('subject', '') as string,
 		body: this.getNodeParameter('body', '') as string,
@@ -120,7 +102,7 @@ export const updateEmailBody: PreSendAction = async function (
 ): Promise<IHttpRequestOptions> {
 	const current = await currentEmail.call(this, ITEM);
 	const fields = this.getNodeParameter('updateFields', {}) as IDataObject;
-	return { ...requestOptions, body: { email: applyEmailFields(current, fields) } };
+	return { ...requestOptions, body: { email: applyOrFail(this, current, fields) } };
 };
 
 /** preSend for Duplicate: the email to copy goes in the body as `email_id`. */
@@ -269,6 +251,14 @@ const emailFieldOptions = (forUpdate: boolean): INodeProperties[] => [
 			]
 		: []),
 	{
+		displayName: 'Allowed Days',
+		name: 'allowedDays',
+		type: 'multiOptions',
+		options: DAYS,
+		default: [],
+		description: 'Send only on these days. Empty sends on any day.',
+	},
+	{
 		displayName: 'Delay',
 		name: 'delay',
 		type: 'number',
@@ -286,12 +276,43 @@ const emailFieldOptions = (forUpdate: boolean): INodeProperties[] => [
 		default: 'days',
 	},
 	{
+		displayName: 'Design',
+		name: 'design',
+		type: 'options',
+		options: [
+			{ name: 'Classic', value: 'classic' },
+			{ name: 'Plain', value: 'plain' },
+			{ name: 'Raw HTML', value: 'raw_html' },
+			{ name: 'Simple', value: 'simple' },
+			{ name: 'Visual Builder', value: 'visual_builder' },
+		],
+		default: 'simple',
+		description: 'The email layout FluentCRM wraps the body in',
+	},
+	{
 		displayName: 'Preheader',
 		name: 'preheader',
 		type: 'string',
 		default: '',
 		placeholder: 'e.g. A quick hello from the team',
 		description: 'The preview text shown after the subject in most inboxes',
+	},
+	{
+		displayName: 'Send From',
+		name: 'sendFrom',
+		type: 'string',
+		default: '',
+		placeholder: 'e.g. 09:00',
+		description:
+			"Start of the time window to send in, HH:MM in the site's time zone. Empty both to send at any time.",
+	},
+	{
+		displayName: 'Send Until',
+		name: 'sendUntil',
+		type: 'string',
+		default: '',
+		placeholder: 'e.g. 17:00',
+		description: "End of the time window to send in, HH:MM in the site's time zone",
 	},
 	...(forUpdate
 		? [
@@ -306,6 +327,21 @@ const emailFieldOptions = (forUpdate: boolean): INodeProperties[] => [
 				},
 			]
 		: []),
+	{
+		displayName: 'Template ID',
+		name: 'templateId',
+		type: 'number',
+		default: 0,
+		description: 'ID of the email template the email is based on',
+	},
+	...utmFieldOptions,
+	{
+		displayName: 'Visual Builder Design',
+		name: 'visualDesign',
+		type: 'json',
+		default: '{}',
+		description: "The visual builder's design JSON, used when 'Design' is Visual Builder",
+	},
 ];
 
 export const sequenceEmailFields: INodeProperties[] = [

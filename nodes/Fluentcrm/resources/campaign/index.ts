@@ -180,7 +180,25 @@ export function recipientsBody(params: {
 	tags?: unknown;
 	excludeLists?: unknown;
 	excludeTags?: unknown;
+	segmentSlug?: unknown;
+	segmentId?: unknown;
+	advancedFilters?: unknown;
 }): IDataObject {
+	if (params.sendTo === 'dynamicSegment') {
+		const slug = String(params.segmentSlug ?? '').trim();
+		if (!slug) throw new Error("Choose a segment in 'Segment Type'");
+		return {
+			sending_filter: 'dynamic_segment',
+			dynamic_segment: { slug, id: Number(params.segmentId ?? 0) || 0 },
+		};
+	}
+	if (params.sendTo === 'advancedFilters') {
+		const groups = params.advancedFilters;
+		if (!Array.isArray(groups) || groups.length === 0) {
+			throw new Error("Give at least one filter group in 'Advanced Filters'");
+		}
+		return { sending_filter: 'advanced_filters', advanced_filters: groups };
+	}
 	const subscribers =
 		params.sendTo === 'all'
 			? [{ list: 'all', tag: 'all' }]
@@ -225,9 +243,27 @@ function fail(context: IExecuteSingleFunctions, error: unknown, description?: st
 
 function readRecipients(context: IExecuteSingleFunctions): IDataObject {
 	const extra = context.getNodeParameter('recipientOptions', {}) as IDataObject;
+	const sendTo = context.getNodeParameter('sendTo', 'listsTags') as string;
 	try {
+		if (sendTo === 'dynamicSegment') {
+			return recipientsBody({
+				sendTo,
+				segmentSlug: context.getNodeParameter('recipientSegmentSlug', 'custom_segment'),
+				segmentId: context.getNodeParameter('recipientSegmentId', 0),
+			});
+		}
+		if (sendTo === 'advancedFilters') {
+			return recipientsBody({
+				sendTo,
+				advancedFilters: jsonValue(
+					context,
+					context.getNodeParameter('recipientFilters', '[]'),
+					'Advanced Filters',
+				),
+			});
+		}
 		return recipientsBody({
-			sendTo: context.getNodeParameter('sendTo', 'listsTags') as string,
+			sendTo,
 			lists: context.getNodeParameter('lists', []),
 			tags: context.getNodeParameter('tags', []),
 			excludeLists: extra.excludeLists,
@@ -912,9 +948,62 @@ export const campaignFields: INodeProperties[] = [
 		options: [
 			{ name: 'Lists and Tags', value: 'listsTags' },
 			{ name: 'All Contacts', value: 'all' },
+			{
+				name: 'Dynamic Segment',
+				value: 'dynamicSegment',
+				description: 'Requires FluentCRM Pro. The contacts a dynamic segment matches.',
+			},
+			{
+				name: 'Advanced Filters',
+				value: 'advancedFilters',
+				description: 'The contacts some filter groups match',
+			},
 		],
 		default: 'listsTags',
 		description: 'FluentCRM sends only to subscribed contacts',
+	},
+	{
+		displayName: 'Segment Type',
+		name: 'recipientSegmentSlug',
+		type: 'options',
+		displayOptions: { show: { ...show(recipientOps), sendTo: ['dynamicSegment'] } },
+		options: [
+			{ name: 'AffiliateWP Affiliates', value: 'affiliate_wp' },
+			{ name: 'Custom Segment', value: 'custom_segment' },
+			{ name: 'Easy Digital Downloads Customers', value: 'edd_customers' },
+			{ name: 'Paid Memberships Pro Members', value: 'pmpro_memberships' },
+			{ name: 'WooCommerce Active Subscribers', value: 'wc_active_subscription_customers' },
+			{ name: 'WooCommerce Customers', value: 'wc_customers' },
+			{ name: 'WordPress Users', value: 'wp_users' },
+		],
+		default: 'custom_segment',
+		description:
+			'Which dynamic segment to send to. Built-in segments other than WordPress Users need their plugin.',
+	},
+	{
+		displayName: 'Segment ID',
+		name: 'recipientSegmentId',
+		type: 'number',
+		required: true,
+		displayOptions: {
+			show: {
+				...show(recipientOps),
+				sendTo: ['dynamicSegment'],
+				recipientSegmentSlug: ['custom_segment'],
+			},
+		},
+		default: 0,
+		description: "The custom segment's ID. Dynamic Segment > Get Many lists them.",
+	},
+	{
+		displayName: 'Advanced Filters',
+		name: 'recipientFilters',
+		type: 'json',
+		required: true,
+		displayOptions: { show: { ...show(recipientOps), sendTo: ['advancedFilters'] } },
+		default: '[]',
+		description:
+			'Filter groups as JSON, the same shape as dynamic segment filters. A contact matching any group gets the email.',
 	},
 	{
 		displayName: 'List Names or IDs',
@@ -941,7 +1030,7 @@ export const campaignFields: INodeProperties[] = [
 		name: 'recipientOptions',
 		type: 'collection',
 		placeholder: 'Add Option',
-		displayOptions: { show: show(recipientOps) },
+		displayOptions: { show: { ...show(recipientOps), sendTo: ['listsTags', 'all'] } },
 		default: {},
 		options: [
 			{
