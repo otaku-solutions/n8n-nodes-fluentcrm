@@ -97,7 +97,37 @@ export async function testWebhookBody(
 	};
 }
 
+/** preSend for Bulk Add Labels: the label IDs as `labels`. */
+async function labelsBody(
+	this: IExecuteSingleFunctions,
+	requestOptions: IHttpRequestOptions,
+): Promise<IHttpRequestOptions> {
+	const raw = this.getNodeParameter('bulkLabelIds', []) as string[] | string;
+	const labels = (Array.isArray(raw) ? raw : String(raw).split(','))
+		.map((id) => Number(String(id).trim()))
+		.filter((id) => id > 0);
+	return {
+		...requestOptions,
+		body: { ...((requestOptions.body as IDataObject) ?? {}), labels },
+	};
+}
+
 export const moreAutomationOperations: INodePropertyOptions[] = [
+	{
+		name: 'Bulk Add Labels',
+		value: 'bulkAddLabels',
+		action: 'Bulk add labels to automations',
+		description: 'Add labels to several automations',
+		routing: operationRouting({
+			method: 'POST',
+			path: '/funnels/do-bulk-action',
+			preSend: [
+				addToBody({ action_name: 'apply_labels' }),
+				idListBody('labelAutomationIds', 'Automation IDs', 'funnel_ids'),
+				labelsBody,
+			],
+		}),
+	},
 	{
 		name: 'Bulk Set Status',
 		value: 'bulkSetStatus',
@@ -203,6 +233,27 @@ export const moreAutomationOperations: INodePropertyOptions[] = [
 ];
 
 export const moreAutomationFields: INodeProperties[] = [
+	{
+		displayName: 'Automation IDs',
+		name: 'labelAutomationIds',
+		type: 'string',
+		required: true,
+		default: '',
+		placeholder: 'e.g. 3, 4',
+		description: 'IDs of the automations to label, separated by commas',
+		displayOptions: { show: show(['bulkAddLabels']) },
+	},
+	{
+		displayName: 'Label Names or IDs',
+		name: 'bulkLabelIds',
+		type: 'multiOptions',
+		typeOptions: { loadOptionsMethod: 'getLabels' },
+		required: true,
+		default: [],
+		description:
+			'Labels to add. Choose from the list, or specify IDs using an <a href="https://docs.n8n.io/code/expressions/">expression</a>.',
+		displayOptions: { show: show(['bulkAddLabels']) },
+	},
 	{
 		displayName: 'Automation IDs',
 		name: 'statusAutomationIds',
