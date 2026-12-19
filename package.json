@@ -50,7 +50,7 @@
     "@n8n/node-cli": "*",
     "@types/node": "22.20.7",
     "eslint": "9.32.0",
-    "prettier": "3.6.2",
+    "prettier": "3.10.3",
     "release-it": "^21.1.0",
     "typescript": "5.9.2",
     "vitest": "3.2.7"
